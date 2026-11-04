@@ -2108,5 +2108,187 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   else fail('a blinded ghost still took a heart: ' + g.lives + '/' + lives0)
 }
 
+// ─── 26. The objective: emptying the floor IS the mission; the red data is a choice ───
+{
+  const countDots = (g) => {
+    let n = 0
+    for (let i = 0; i < g.pellets.length; i++) if (g.pellets[i]) n++
+    return n
+  }
+  const countRed = (g) => {
+    let n = 0
+    for (let i = 0; i < g.pii.length; i++) if (g.pii[i]) n++
+    return n
+  }
+
+  const stepOnto = (g, i, frames = 1) => {
+    const [c, r] = cellOfIdx(g, i)
+    g.player.px = (c + 0.5) * CS
+    g.player.py = (r + 0.5) * CS
+    g.player.dir = { x: 0, y: 0 }
+    for (let k = 0; k < frames; k++) {
+      g.invulnT = 999
+      for (const gh of g.ghosts) gh.dead = true
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    }
+  }
+
+  // 1. the counter is the dots, not the dots plus the private data
+  const g0 = E.createGame(0)
+  if (
+    g0.left === countDots(g0) &&
+    g0.piiTotal === g0.def.pii.length &&
+    g0.piiSecured === 0 &&
+    g0.piiLeaked === 0
+  )
+    ok('a fresh mission counts only the yellow dots; the red data is tallied separately')
+  else fail(`counter is not the dot count: left=${g0.left} dots=${countDots(g0)} piiTotal=${g0.piiTotal}`)
+  if (countRed(g0) > 0) ok('this maze does have red data lying around, so the test below means something')
+  else fail('no red tiles on mission 1 — the sweep test is vacuous')
+
+  // 2. touching a red tile (the safe way, under a bubble) is not progress either
+  const gA = E.createGame(0)
+  gA.time = 90
+  gA.introT = 0
+  for (let i = 0; i < gA.pellets.length; i++) gA.pellets[i] = 0
+  gA.left = 3
+  const red = gA.def.pii[0]
+  const redIdx = red[1] * gA.def.cols + red[0]
+  const scoreA = gA.score
+  gA.bubbleT = 5
+  gA.bandwidth = 100
+  walkOnto(gA, redIdx)
+  if (gA.left === 3 && countRed(gA) === gA.piiTotal - 1)
+    ok('stepping onto private data does not move the mission counter by so much as one')
+  else fail(`the red tile was counted as progress: left=${gA.left} red=${countRed(gA)}/${gA.piiTotal}`)
+  if (gA.piiSecured === 1 && gA.score === scoreA + 50 && gA.phase === 'play')
+    ok('...and it still pays out on its own terms: secured, +50, mission not over')
+  else fail('the secured path lost its payout: piiSecured=' + gA.piiSecured + ' score=' + (gA.score - scoreA))
+
+  // 3. a bare touch leaks — that part of the lesson is unchanged
+  const gB = E.createGame(0)
+  gB.time = 90
+  gB.introT = 0
+  for (let i = 0; i < gB.pellets.length; i++) gB.pellets[i] = 0
+  gB.left = 3
+  const redB = gB.def.pii[1] ?? gB.def.pii[0]
+  const idxB = redB[1] * gB.def.cols + redB[0]
+  const expB = gB.exposure
+  const livesB = gB.lives
+  gB.bubbleT = 0
+  gB.gear = null
+  stepOnto(gB, idxB)
+  // read the meter before the privacy card is settled — winning it pays a refund
+  if (gB.piiLeaked === 1 && gB.exposure === expB + 25 && gB.left === 3)
+    ok('with no bubble it is still a leak: +25 exposure, and still no credit towards finishing')
+  else fail(`bare touch changed: leak=${gB.piiLeaked} exposure=+${gB.exposure - expB} left=${gB.left}`)
+  clearCards(gB)
+  if (gB.phase === 'play' && gB.lives === livesB) ok('and the mission keeps running after it')
+  else fail('a leaked tile ended or dented the run: ' + gB.phase)
+
+  // 4. the LAST DOT ends the mission, red data still lying on the floor
+  const g1 = E.createGame(0)
+  g1.time = 90
+  g1.introT = 0
+  let keep = -1
+  for (let i = 0; i < g1.pellets.length; i++) if (g1.pellets[i] && keep < 0) keep = i
+  for (let i = 0; i < g1.pellets.length; i++) if (i !== keep) g1.pellets[i] = 0
+  g1.left = 1
+  const redFloor = countRed(g1)
+  const score1 = g1.score
+  const bonus1 = 300 + g1.lives * 150 + E.PII_CLEAN_SWEEP
+  walkOnto(g1, keep)
+  if (g1.left === 0 && g1.phase === 'clear')
+    ok('the last dot in the maze ends the mission as a win')
+  else fail(`clearing the floor did not end it: left=${g1.left} phase=${g1.phase}`)
+  if (countRed(g1) === redFloor && g1.piiSecured === 0)
+    ok('...with every piece of red data untouched on the floor — it was never a requirement')
+  else fail(`the win demanded the sweep: red left=${countRed(g1)}/${redFloor} secured=${g1.piiSecured}`)
+  if (g1.clearBonus === bonus1 && g1.score === score1 + 10 + bonus1)
+    ok('a clean sweep of a floor nobody touched still pays the sweep bonus (no leak, no penalty)')
+  else fail(`bonus off: ${g1.clearBonus} vs ${bonus1}, score +${g1.score - score1} want +${10 + bonus1}`)
+  if (g1.events.some((e) => e.type === 'clear') && g1.overReason === '')
+    ok('it lands as a clear, not as a run that stopped')
+  else fail('the end of the dots did not register as a clear')
+
+  // 5. one dot short is not a win — the counter is exact, in both directions
+  const g2 = E.createGame(0)
+  g2.time = 90
+  g2.introT = 0
+  let k1 = -1
+  let k2 = -1
+  for (let i = 0; i < g2.pellets.length; i++) {
+    if (!g2.pellets[i]) continue
+    if (k1 < 0) k1 = i
+    else if (k2 < 0) {
+      k2 = i
+      break
+    }
+  }
+  for (let i = 0; i < g2.pellets.length; i++) if (i !== k1 && i !== k2) g2.pellets[i] = 0
+  g2.left = 2
+  walkOnto(g2, k1)
+  if (g2.left === 1 && g2.phase === 'play' && countDots(g2) === 1)
+    ok('one dot left on the floor means the mission is not over — and the HUD says exactly that')
+  else fail(`premature or stalled end: left=${g2.left} phase=${g2.phase}`)
+
+  // 6. securing red data is worth money at the end, and it is worth it per tile
+  const g3 = E.createGame(0)
+  g3.time = 90
+  g3.introT = 0
+  for (let i = 0; i < g3.pellets.length; i++) g3.pellets[i] = 0
+  g3.left = 1
+  let k3 = -1
+  for (let i = 0; i < g3.kinds.length; i++) if (g3.kinds[i] === 'dot') { k3 = i; break }
+  g3.pellets[k3 >= 0 ? k3 : 0] = 1
+  g3.piiSecured = 4
+  g3.piiLeaked = 2
+  const want3 = 300 + g3.lives * 150 + 4 * E.PII_SECURE_BONUS
+  walkOnto(g3, k3 >= 0 ? k3 : 0)
+  if (g3.phase === 'clear' && g3.clearBonus === want3)
+    ok('the clear pays every secured tile (and leaks quietly cost the sweep bonus, not the win)')
+  else fail(`sweep payout off: phase=${g3.phase} bonus=${g3.clearBonus} want=${want3}`)
+
+  // 7. a fatal second after the last dot cannot rewrite a win into a breach
+  const g4 = E.createGame(0)
+  g4.time = 90
+  g4.introT = 0
+  for (let i = 0; i < g4.pellets.length; i++) g4.pellets[i] = 0
+  g4.left = 0
+  g4.lives = 1
+  g4.invulnT = 0
+  g4.scn.active = false
+  for (const gh of g4.ghosts) gh.dead = false
+  g4.muteT = 0
+  for (let i = 0; i < 120 && !g4.scn.active && g4.phase === 'play'; i++) {
+    g4.invulnT = 0
+    pin(g4, g4.ghosts[0])
+    E.updateGame(g4, { desired: { x: 0, y: 0 } }, DT)
+  }
+  if (!g4.scn.active) fail('test setup: the catch never landed, so the end was never contested')
+  answer(g4, false) // lose the duel on purpose — this is what used to flip a win to a breach
+  if (g4.phase === 'clear')
+    ok('a catch on the very frame the floor went clean is still a win, not a game over')
+  else fail(`the last second stole the win: phase=${g4.phase} reason=${g4.overReason}`)
+  if (g4.clearBonus > 0) ok('...and it is settled with the real bonus, not a bare phase flip')
+  else fail('the rescued clear skipped the payout: ' + g4.clearBonus)
+
+  // 8. the win rule survives every maze, so no level quietly re-adds a condition
+  for (const li of [0, 1, 2]) {
+    const gm = E.createGame(li)
+    gm.time = 90
+    gm.introT = 0
+    const dots = countDots(gm)
+    const reds = countRed(gm)
+    const okOrder = gm.left === dots
+    for (let i = 0; i < gm.pellets.length; i++) gm.pellets[i] = 0
+    gm.left = 0
+    E.updateGame(gm, { desired: { x: 0, y: 0 } }, DT)
+    if (okOrder && gm.phase === 'clear' && reds > 0 && countRed(gm) === reds)
+      ok(`mission ${li + 1}: ${dots} dots to win, ${reds} red tiles waiting and unwalked — cleared anyway`)
+    else fail(`mission ${li + 1} still gates the end on something else: left=${gm.left}/${dots} phase=${gm.phase}`)
+  }
+}
+
 console.log(fails ? `\nMECHANICS RESULT: FAIL (${fails})` : '\nMECHANICS RESULT: OK')
 process.exit(fails ? 1 : 0)

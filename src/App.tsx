@@ -108,6 +108,8 @@ interface UiSnap {
   time: number
   phase: string
   left: number
+  piiSecured: number
+  piiTotal: number
   critical: boolean
   entUp: boolean
   entNum: boolean
@@ -276,6 +278,7 @@ function ControlsGuide() {
     [txt('LANGUAGE'), txt('L — English / Ελληνικά')],
     [txt('HEARTS'), txt('Three hearts — a wrong answer costs one, none left ends the run')],
     [txt('THE EYE'), txt('Stand in the Looker’s beam — the ghosts lose you, but it reads a key tile')],
+    [txt('TO WIN'), txt('Clear every yellow dot — that ends the mission. Red private data is a bonus sweep: your choice, never a lock on the exit')],
   ]
   return (
     <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-left w-full">
@@ -2043,6 +2046,8 @@ export default function App() {
           time: s.time,
           phase: s.phase,
           left: s.left,
+          piiSecured: s.piiSecured,
+          piiTotal: s.piiTotal,
           critical: s.critical,
           entUp: s.ent.up,
           entNum: s.ent.num,
@@ -2560,6 +2565,15 @@ export default function App() {
           <div className="text-[10px] font-extrabold tracking-widest text-white/45">{txt('SCORE')}</div>
           <div className="font-display text-2xl leading-none text-[#ffd23f] text-glow-yellow">{ui?.score ?? 0}</div>
         </div>
+        <div
+          className="flex items-center gap-1.5 rounded-lg bg-[#0d1440] px-2 py-1"
+          style={{ border: '1px solid rgba(255,210,63,0.28)' }}
+          title={txt('Clear every yellow dot to finish the mission — the red data is yours to secure, not required')}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-[#ffd23f]" />
+          <span className="text-[10px] font-extrabold tracking-widest text-white/45">{txt('DOTS')}</span>
+          <span className="font-display text-sm leading-none text-[#ffd23f]">{ui?.left ?? 0}</span>
+        </div>
         <div className="flex items-center gap-1 rounded-lg bg-[#0d1440] px-2 py-1" style={{ border: '1px solid rgba(255,210,63,0.35)' }} title={txt('Credits — spend them at the Merchant')}>
           <CoinIcon />
           <span className="font-display text-sm leading-none text-[#ffd23f]">{ui?.credits ?? 10}</span>
@@ -2810,6 +2824,10 @@ export default function App() {
                   <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('CLEANUP BONUS')}</div>
                   <div className="font-display text-2xl text-[#35e0ff]">+{ui.clearBonus}</div>
                 </div>
+              </div>
+              <div className="mt-2 text-[10px] font-extrabold tracking-widest text-white/45">
+                {txt('FLOOR CLEANED')}
+                {ui.piiTotal > 0 && <> · {txt('RED DATA SECURED')} {ui.piiSecured}/{ui.piiTotal}</>}
               </div>
               <div className="mt-3 rounded-xl border border-[#ffd23f]/30 bg-[#2b2106]/60 p-3 text-left">
                 <div className="font-display mb-1 text-[10px] tracking-wide text-[#ffd23f]">{txt('SAFETY DEBRIEF')}</div>

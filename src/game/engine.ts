@@ -42,6 +42,11 @@ const CAT_BY_KIND: Record<GhostKind, ScnCat> = {
  *  exactly this cone, so what a player sees is what protects (and costs) them. */
 export const EYE_RANGE = 3.6 * CS
 export const EYE_HALF = 0.7
+/** what a fully swept red maze is worth on top of the base clear bonus: each
+ *  secured tile pays a little, and a run that leaked nothing pays a little more.
+ *  Both are rewards, never requirements — the dots alone end the mission. */
+export const PII_SECURE_BONUS = 60
+export const PII_CLEAN_SWEEP = 120
 /** a beat to get clear when the beam lifts, so a ghost waiting in the light
  *  cannot take the moment the cover ends as a free catch */
 export const EYE_GRACE = 0.35
@@ -285,6 +290,11 @@ export interface GameState {
   overT: number
   overReason: 'lives' | 'critical' | ''
   clearBonus: number
+  /** the red data sweep: how much of it the player secured, how much they leaked.
+   *  Neither gates the mission end — dots do — but both are paid out at the end. */
+  piiSecured: number
+  piiLeaked: number
+  piiTotal: number
   shake: number
   flash: number
   flashColor: 'red' | 'blue' | 'white'
@@ -443,13 +453,22 @@ export function createGame(lvlIdx: number): GameState {
   const n = GW * GH
   const pii = new Uint8Array(n)
   def.pii.forEach(([c, r]) => (pii[r * GW + c] = 1))
-  let left = def.pii.length
+  // the mission ends when the FLOOR is clean: the dots. Red personal-data tiles
+  // used to count towards it too, which meant you could only finish a level by
+  // walking over every piece of private data in the maze — exactly what the
+  // level's own instruction ("never run over the red private data") forbids, and
+  // a leak was the price of touching one without a bubble. They are optional
+  // cleanup now: secure them for score, credits and the clear bonus.
+  let left = 0
+  let piiTotal = 0
   for (let i = 0; i < n; i++) if (b.pellets[i]) left++
+  for (let i = 0; i < n; i++) if (pii[i]) piiTotal++
+  const payout = left + piiTotal
   // Ranks are paced off the score this maze can physically pay out, so rank 5 —
   // the permanent Data Magnet perk — is a reward for clearing a level well and
   // not a wall no level can reach (it used to be a flat 6000, i.e. unreachable
   // in the small mazes, which made the magnet look like a broken feature).
-  const rankStep = Math.max(450, Math.round((left * 10 + 1400) / 6 / 50) * 50)
+  const rankStep = Math.max(450, Math.round((payout * 10 + 1400) / 6 / 50) * 50)
 
   const s: GameState = {
     lvlIdx,
@@ -596,6 +615,9 @@ export function createGame(lvlIdx: number): GameState {
     overT: 0,
     overReason: '',
     clearBonus: 0,
+    piiSecured: 0,
+    piiLeaked: 0,
+    piiTotal,
     shake: 0,
     flash: 0,
     flashColor: 'white',
@@ -1126,7 +1148,40 @@ function playerOnCenter(s: GameState, c: number, r: number) {
   }
 }
 
+/**
+ * Emptying the floor IS the win, so it is settled in one place: whoever notices
+ * first — the frame the last dot went, or a fatal lesson a second later while the
+ * card is still up — lands the same clear, with the same payout.
+ */
+function clearLevel(s: GameState) {
+  if (s.phase !== 'play') return
+  s.phase = 'clear'
+  s.clearT = 0
+  // red data left on the floor is data someone else can read: securing it pays,
+  // and so does finishing the sweep at all — but none of it is required to end
+  s.clearBonus = 300 + s.lives * 150 + s.piiSecured * PII_SECURE_BONUS + (s.piiLeaked === 0 ? PII_CLEAN_SWEEP : 0)
+  s.score += s.clearBonus
+  ev(s, 'clear')
+  for (let k = 0; k < 5; k++) {
+    burst(
+      s,
+      40 + Math.random() * (GW * CS - 80),
+      40 + Math.random() * (GH * CS - 80),
+      ['#ffd23f', '#3dff8a', '#35e0ff', '#ff3fa4'][k % 4],
+      14,
+      160
+    )
+  }
+}
+
 function gameOver(s: GameState, reason: 'lives' | 'critical') {
+  // the dots are gone, so the mission is over in the player's favour already: a
+  // lesson lost a second later (the card is still on screen while the clear
+  // animation waits) must not rewrite a finished mission into a breach
+  if (s.left <= 0 || s.phase === 'clear') {
+    clearLevel(s)
+    return
+  }
   s.phase = 'over'
   s.overT = 0
   s.overReason = reason
@@ -1387,15 +1442,18 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
     }
     if (s.pii[i]) {
       s.pii[i] = 0
-      s.left--
       const label = s.piiLabels[i]
-    if (s.bubbleT > 0) {
-      s.score += 50
-      s.credits += 2
-      ev(s, 'piiSecure', label)
-      float(s, px, py - 10, txt('SECURED +50'), '#3dff8a')
-      burst(s, px, py, '#3dff8a', 12, 100)
-    } else {
+      // no s.left-- here: stepping on private data is never progress towards
+      // finishing the mission, whatever the tile pays or costs
+      if (s.bubbleT > 0) {
+        s.piiSecured++
+        s.score += 50
+        s.credits += 2
+        ev(s, 'piiSecure', label)
+        float(s, px, py - 10, txt('SECURED +50'), '#3dff8a')
+        burst(s, px, py, '#3dff8a', 12, 100)
+      } else {
+        s.piiLeaked++
         s.exposure = Math.min(100, s.exposure + 25)
         s.breach.push(`Leaked personal data: ${label}`)
         ev(s, 'piiLeak', label)
@@ -1680,23 +1738,7 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
   }
 
   // ---- level clear ----
-  if (s.left <= 0 && s.phase === 'play') {
-    s.phase = 'clear'
-    s.clearT = 0
-    s.clearBonus = 300 + s.lives * 150
-    s.score += s.clearBonus
-    ev(s, 'clear')
-    for (let k2 = 0; k2 < 5; k2++) {
-      burst(
-        s,
-        40 + Math.random() * (GW * CS - 80),
-        40 + Math.random() * (GH * CS - 80),
-        ['#ffd23f', '#3dff8a', '#35e0ff', '#ff3fa4'][k2 % 4],
-        14,
-        160
-      )
-    }
-  }
+  if (s.left <= 0) clearLevel(s)
 }
 
 export function doPrivacyShield(s: GameState) {
