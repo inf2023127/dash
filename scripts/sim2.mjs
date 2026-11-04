@@ -2543,5 +2543,40 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   ok(`all ${MISSIONS} missions end the moment their floor is clean`)
 }
 
+// ─── 29. Stopping the clock on a question (an educator's explanation hold) ───
+{
+  // Who is allowed to hold it is a property of the profile, not of the card, so
+  // it is asserted as data: the same component serves both roles.
+  const edu = { id: 't', name: 'T', kind: 'educator', hi: 0, unlocked: 1, runs: 0, last: 0, teacher: '', q: { seen: {}, fail: {} } }
+  const kid = { ...edu, id: 's', kind: 'student' }
+  if (P.canHoldTime(edu) === true && P.canHoldTime(kid) === false)
+    ok('only an educator profile may stop the clock on a question')
+  else fail('the explanation hold is not restricted to educators')
+
+  // The hold works because a card's only clock is dt: `scn.ch.time` is decremented
+  // inside updateGame, and the App stops calling updateGame when it is not 'playing'.
+  // If anything ever moved that countdown on its own timer, pausing would look like
+  // it worked (the maze stops) while the question still expired behind the panel.
+  const g = E.createGame(1)
+  g.introT = 0
+  if (!catchWith(g, 0) || !g.scn.ch) fail('could not open a question card to test the hold')
+  else {
+    const t0 = g.scn.ch.time
+    for (let i = 0; i < 240; i++) {
+      /* held: four seconds of wall time, no step */
+    }
+    if (g.scn.ch.time !== t0) fail('a question card runs a clock the pause cannot reach')
+    else ok('held for 240 frames the card lost exactly nothing')
+    for (let i = 0; i < 60; i++) E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    if (g.scn.ch.time > t0 - 0.9) fail('stepping the game does not run the question clock either')
+    else ok('back on the clock: one second of play costs one second of card time')
+    // answering never needed the loop, so the lock on the tiles is the card's job
+    const right = g.scn.ch.items.findIndex((it) => it.correct)
+    E.challengeTap(g, right)
+    if (g.scn.ch.items[right].picked) ok('a tap is still handled while the loop is stopped — the card, not the engine, holds it back')
+    else fail('challengeTap stopped working while frozen')
+  }
+}
+
 console.log(fails ? `\nMECHANICS RESULT: FAIL (${fails})` : '\nMECHANICS RESULT: OK')
 process.exit(fails ? 1 : 0)

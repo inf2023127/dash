@@ -56,6 +56,7 @@ import {
   activeProfile,
   addProfile,
   askedCount,
+  canHoldTime,
   classReport,
   educatorsOf,
   initialsOf,
@@ -1497,14 +1498,21 @@ function LookerAvatar({ size = 44 }: { size?: number }) {
     </svg>
   )
 }
-function ChallengeOverlay({
+export function ChallengeOverlay({
   scn,
   onPick,
   onContinue,
+  frozen = false,
+  canFreeze = false,
+  onFreeze,
 }: {
   scn: NonNullable<UiSnap['scn']>
   onPick: (i: number) => void
   onContinue: () => void
+  /** time is stopped by an educator: the card stays up, the tiles cannot be picked */
+  frozen?: boolean
+  canFreeze?: boolean
+  onFreeze?: () => void
 }) {
   const color = ACTOR_COLOR[scn.actor] ?? '#ff3fa4'
   // the result card used to trap the run behind a mandatory tap; it reads itself
@@ -1513,24 +1521,28 @@ function ChallengeOverlay({
   const [left, setLeft] = useState(0)
   const goOn = useRef(onContinue)
   goOn.current = onContinue
+  // the remaining seconds live in a ref because `frozen` re-runs this effect: a
+  // stop-and-resume has to pick the countdown up where it left off, not restart it
+  const hold = useRef(0)
   useEffect(() => {
     if (!resKey) {
+      hold.current = 0
       setLeft(0)
       return
     }
-    const total = scn.result?.verdict === 'fail' ? 7 : 5
-    const t0 = Date.now()
-    setLeft(total)
+    if (hold.current <= 0) hold.current = scn.result?.verdict === 'fail' ? 7 : 5
+    setLeft(hold.current)
+    if (frozen) return
     const iv = setInterval(() => {
-      const l = total - (Date.now() - t0) / 1000
-      if (l <= 0) {
+      hold.current = Math.max(0, hold.current - 0.12)
+      setLeft(hold.current)
+      if (hold.current <= 0) {
         clearInterval(iv)
-        setLeft(0)
         goOn.current()
-      } else setLeft(l)
+      }
     }, 120)
     return () => clearInterval(iv)
-  }, [resKey])
+  }, [resKey, frozen])
   if (scn.result) {
     const win = scn.result.verdict === 'win'
     const verdict = win
@@ -1556,9 +1568,21 @@ function ChallengeOverlay({
               </span>
             ))}
           </div>
-          <button onClick={onContinue} className="btn-game mt-4 w-full rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
-            {txt('CONTINUE')}</button>
-          {left > 0 && (
+          <div className={cn('mt-4 flex gap-2', canFreeze ? '' : 'flex-col')}>
+            <button onClick={onContinue} className="btn-game flex-1 rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
+              {txt('CONTINUE')}</button>
+            {canFreeze && (
+              <button
+                onClick={onFreeze}
+                className="btn-game rounded-xl border border-[#3dff8a]/50 bg-[#062a16] px-3 py-2 text-[11px] font-extrabold tracking-widest text-[#3dff8a]"
+              >
+                {frozen ? txt('RESUME') : txt('STOP TIME')}</button>
+            )}
+          </div>
+          {frozen && (
+            <div className="mt-1.5 text-[9px] font-extrabold tracking-widest text-[#3dff8a]">{txt('TIME STOPPED')}</div>
+          )}
+          {!frozen && left > 0 && (
             <div className="mt-1.5 flex items-center gap-2 text-[9px] font-extrabold tracking-widest text-white/40">
               <span className="flex-1 overflow-hidden rounded-full bg-white/10">
                 <span className="block h-[3px] bg-[#ffd23f]" style={{ width: `${(left / (scn.result.verdict === 'fail' ? 7 : 5)) * 100}%` }} />
@@ -1598,17 +1622,44 @@ function ChallengeOverlay({
               </span>
             </div>
           </div>
+          {canFreeze && !frozen && (
+            <button
+              onClick={onFreeze}
+              className="btn-game flex shrink-0 items-center gap-1 self-start rounded-lg border border-[#3dff8a]/50 bg-[#062a16] px-2 py-1.5 text-[9px] font-extrabold tracking-widest text-[#3dff8a]"
+            >
+              <IconPause /> {txt('STOP TIME')}
+            </button>
+          )}
         </div>
-        {/* timer */}
-        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[#0d1440]">
-          <div
-            className="h-full rounded-full"
-            style={{
-              width: `${Math.max(0, (scn.time / scn.timeMax) * 100)}%`,
-              background: scn.time < scn.timeMax * 0.35 ? '#ff4d5e' : '#ffd23f',
-            }}
-          />
-        </div>
+        {/* the timer bar — or, while time is stopped, the reason for the freeze */}
+        {frozen ? (
+          <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-[#3dff8a]/45 bg-[#062a16]/70 px-2.5 py-2">
+            <span className="shrink-0 text-[#3dff8a]">
+              <IconPause />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-display text-[11px] text-[#3dff8a]">{txt('TIME STOPPED')}</div>
+              <div className="text-[10px] font-bold leading-snug text-white/60">
+                {txt('The question stays on the screen while you explain it. Nobody can answer until you resume.')}
+              </div>
+            </div>
+            {canFreeze && (
+              <button onClick={onFreeze} className="btn-game shrink-0 rounded-lg bg-[#3dff8a] px-2.5 py-1.5 text-[11px] text-[#04331c]">
+                {txt('RESUME')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[#0d1440]">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${Math.max(0, (scn.time / scn.timeMax) * 100)}%`,
+                background: scn.time < scn.timeMax * 0.35 ? '#ff4d5e' : '#ffd23f',
+              }}
+            />
+          </div>
+        )}
         <div className="mt-2.5 text-center">
           <div className="font-display text-lg text-white" style={{ textShadow: '0 0 12px rgba(38,229,255,0.5)' }}>
             {scn.prompt}
@@ -1645,9 +1696,10 @@ function ChallengeOverlay({
             <button
               key={i}
               onClick={() => onPick(i)}
-              disabled={it.picked || it.wrong}
+              disabled={it.picked || it.wrong || frozen}
               className={cn(
                 'btn-game flex min-h-12 items-center justify-center rounded-xl px-2 py-2 text-center text-[12px] font-bold leading-tight sm:text-[13px]',
+                frozen && !it.picked && !it.wrong && 'opacity-55',
                 it.wrong ? 'anim-shake-x bg-[#2a0710] text-[#ff8f9b]' : it.picked ? 'bg-[#062a16] text-[#a5ffd2]' : 'bg-[#0d1440] text-white/90 hover:bg-[#14204d]'
               )}
               style={{ border: `1.5px solid ${it.wrong ? '#ff4d5e' : it.picked ? '#3dff8a' : 'rgba(38,229,255,0.35)'}` }}
@@ -1667,9 +1719,11 @@ function ChallengeOverlay({
             </button>
           ))}
         </div>
-        <div className="mt-2 text-center text-[9px] font-extrabold tracking-widest text-white/35">
-          {txt('TAP THE TILES OR PRESS 1–')}{scn.items.length}
-        </div>
+        {!frozen && (
+          <div className="mt-2 text-center text-[9px] font-extrabold tracking-widest text-white/35">
+            {txt('TAP THE TILES OR PRESS 1–')}{scn.items.length}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1758,6 +1812,18 @@ export default function App() {
   screenRef.current = screen
   const lvlRef = useRef(lvl)
   lvlRef.current = lvl
+
+  // An educator explaining a question needs the clock to stop, not the screen to
+  // change. `sub === 'paused'` already freezes the engine (the loop gates on it, so
+  // `scn.time` stops mid-question), and the answer card stays mounted above it —
+  // what was missing was a way to reach pause while a card owns the screen, and a
+  // card that says out loud that time is stopped. Only an educator profile gets the
+  // affordance: for a classmate the countdown is the pressure that makes the call,
+  // and a freeze button would only teach them to dodge it.
+  const canFreeze = canHoldTime(me)
+  const frozen = sub === 'paused'
+  const canFreezeRef = useRef(canFreeze)
+  canFreezeRef.current = canFreeze
   const rosterRef = useRef(roster)
   rosterRef.current = roster
   // a run is banked once: the clear / game-over phases linger for a second while
@@ -2162,6 +2228,18 @@ export default function App() {
       if (screenRef.current === 'game') {
         const scn = gameRef.current?.scn
         if (scn?.active) {
+          // P and Esc belong to the maze, but a teacher mid-explanation has no
+          // other way to stop the clock: the card covers the HUD's pause button,
+          // and its own one is a touch target a keyboard-only demo cannot reach.
+          if (canFreezeRef.current && (k === 'p' || k === 'escape')) {
+            e.preventDefault()
+            togglePause()
+            return
+          }
+          // while time is stopped the tiles are not answerable — keys included, and
+          // a stray space must not close the very card being explained. CONTINUE on
+          // the card is a deliberate tap, so that one stays live.
+          if (subRef.current === 'paused') return
           if (scn.result) {
             if (k === 'enter' || k === ' ') {
               e.preventDefault()
@@ -2772,9 +2850,14 @@ export default function App() {
         {ui?.scn && (
           <ChallengeOverlay
             scn={ui.scn}
+            frozen={frozen}
+            canFreeze={canFreeze}
+            onFreeze={togglePause}
             onPick={(i) => {
               const s = gameRef.current
-              if (s) challengeTap(s, i)
+              // the card disables the tiles too; this is the same rule one layer
+              // down, so a tap that lands mid-freeze cannot score
+              if (s && subRef.current !== 'paused') challengeTap(s, i)
             }}
             onContinue={() => {
               const s = gameRef.current
@@ -2788,8 +2871,10 @@ export default function App() {
           <BaitPuzzle tracker={trackerRef.current} left={ui?.baitT ?? BAIT_SECONDS} onPick={handleBaitPick} />
         )}
 
-        {/* PAUSE */}
-        {sub === 'paused' && (
+        {/* PAUSE — not while a question card is up: the card is z-50, so this panel
+            would bury the question you stopped time to talk about, with its buttons
+            unreachable underneath. The frozen card carries its own RESUME instead. */}
+        {sub === 'paused' && !ui?.scn && (
           <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04061a]/80 p-4">
             <div className="panel anim-pop w-full max-w-xs rounded-2xl p-5">
               <div className="font-display mb-3 text-center text-2xl text-[#26e5ff] text-glow-cyan">{txt('PAUSED')}</div>

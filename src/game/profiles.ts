@@ -66,6 +66,15 @@ export const NAME_MAX = 18
  */
 export const MISSIONS = LEVELS.length
 
+/**
+ * Who may stop the clock on a question card and keep the question on the screen to
+ * explain it. Only an educator: for a classmate the countdown is the part of the
+ * exercise that forces a decision, so a freeze button in their hands is an exit
+ * from the lesson. Tested as data rather than as markup, because the card is the
+ * same component for both roles — the difference is exactly this predicate.
+ */
+export const canHoldTime = (p: Profile): boolean => p.kind === 'educator'
+
 const KEY = 'datadash-profiles'
 const LEGACY_SAVE = 'datadash-save'
 const LEGACY_PACK = 'datadash-classroom'
