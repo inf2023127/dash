@@ -117,6 +117,7 @@ interface UiSnap {
   magnetT: number
   filterT: number
   inLight: boolean
+  inCone: boolean
   overReason: string
   breach: string[]
   clearBonus: number
@@ -274,6 +275,7 @@ function ControlsGuide() {
     [txt('PAUSE'), txt('P or Esc')],
     [txt('LANGUAGE'), txt('L — English / Ελληνικά')],
     [txt('HEARTS'), txt('Three hearts — a wrong answer costs one, none left ends the run')],
+    [txt('THE EYE'), txt('Stand in the Looker’s beam — the ghosts lose you, but it reads a key tile')],
   ]
   return (
     <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-left w-full">
@@ -2050,6 +2052,7 @@ export default function App() {
           magnetT: s.magnetT,
           filterT: s.filterT,
           inLight: s.inLight,
+          inCone: s.inCone,
           overReason: s.overReason,
           breach: [...s.breach],
           clearBonus: s.clearBonus,
@@ -3003,6 +3006,15 @@ export default function App() {
           {ui && ui.filterT > 0 && (
             <span className="font-display rounded-md bg-[#04202e] px-1.5 text-[10px] leading-5 text-[#8ff2ff]" style={{ border: '1px solid #35e0ff55' }}>
               {txt('FILTER')} {Math.ceil(ui.filterT)}{txt('s')}</span>
+          )}
+          {ui && ui.inCone && (
+            <span
+              className="font-display rounded-md bg-[#0b1f3a] px-1.5 text-[10px] leading-5 text-[#9bc6ff]"
+              style={{ border: '1px solid #3f78d855' }}
+              title={txt('The eye has you in its beam: the ghosts cannot see you — but it reads your screen')}
+            >
+              {txt('GHOSTS BLIND')}
+            </span>
           )}
           {ui && ui.inLight && ui.filterT <= 0 && (
             <span className="anim-pulse-soft font-display rounded-md bg-[#2a0710] px-1.5 text-[10px] leading-5 text-[#ff8f9b]" style={{ border: '1px solid #ff4d5e66' }}>

@@ -75,6 +75,7 @@ for (let lvl = 0; lvl < 3; lvl++) {
   s.critical = true
   s.exposed = true
   s.inLight = true
+  s.inCone = true // the eye's beam: ghosts drawn blind and faded
   s.exposure = 100
   s.flash = 1
   s.shake = 6

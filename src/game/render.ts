@@ -1,7 +1,7 @@
 // Canvas renderer for Data-Dash. Logical size = COLS*CS x ROWS*CS, drawn at 2x.
 import { txt, FONT_UI } from './i18n'
 import { CS, GHOST_INFO, type LevelDef } from './levels'
-import { magnetOn } from './engine'
+import { EYE_HALF, EYE_RANGE, magnetOn } from './engine'
 import type { GameState, Ghost } from './engine'
 
 const SCALE = 2
@@ -440,13 +440,20 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
   if (g.emergeT > 0) alpha = 0.45 + 0.35 * Math.sin(t * 9)
   const muted = s.muteT > 0 && g.emergeT <= 0 && g.stunT <= 0 && g.blockedT <= 0
   if (muted) color = '#4db8ff'
+  // in the eye's beam they cannot pick you out, so they barely read at all:
+  // the same cold blue the 2FA stance uses, thinned to a shimmer
+  const blinded = s.inCone && !muted && g.emergeT <= 0
+  if (blinded) {
+    color = '#3f78d8'
+    alpha = 0.34 + 0.12 * Math.sin(t * 2.2)
+  }
   if (g.blockedT > 0) color = '#8a93a6'
   if (g.stunT > 0 && Math.sin(t * 30) > 0) color = '#ffffff'
 
   ctx.save()
   ctx.globalAlpha = alpha
   ctx.shadowColor = color
-  ctx.shadowBlur = 12
+  ctx.shadowBlur = blinded ? 0 : 12
   ctx.fillStyle = color
   ctx.beginPath()
   ctx.arc(x, y - 2, 12, Math.PI, 0)
@@ -475,6 +482,16 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
       ctx.lineTo(x + sx + 2.6, y - 1.5)
       ctx.moveTo(x + sx + 2.6, y - 7)
       ctx.lineTo(x + sx - 2.6, y - 1.5)
+      ctx.stroke()
+    }
+  } else if (blinded) {
+    // eyes shut: the beam is in them, and there is nothing else left to look at
+    ctx.strokeStyle = '#cfe3ff'
+    ctx.lineWidth = 1.8
+    for (const sx of [-5, 5]) {
+      ctx.beginPath()
+      ctx.moveTo(x + sx - 3, y - 4)
+      ctx.lineTo(x + sx + 3, y - 4)
       ctx.stroke()
     }
   } else {
@@ -667,7 +684,7 @@ function drawLooker(ctx: CanvasRenderingContext2D, s: GameState, t: number, W: n
 
   // light cone
   if (L.emergeT <= 0) {
-    const len = 2.6 * CS
+    const len = EYE_RANGE
     const copy = L.copyT > 0
     const danger = s.inLight || copy
     ctx.save()
@@ -679,7 +696,7 @@ function drawLooker(ctx: CanvasRenderingContext2D, s: GameState, t: number, W: n
       : 'rgba(255,225,130,0.14)'
     ctx.beginPath()
     ctx.moveTo(L.px, L.py)
-    ctx.arc(L.px, L.py, len, L.ang - 0.55, L.ang + 0.55)
+    ctx.arc(L.px, L.py, len, L.ang - EYE_HALF, L.ang + EYE_HALF)
     ctx.closePath()
     ctx.fill()
     ctx.strokeStyle = danger ? 'rgba(255,90,100,0.4)' : 'rgba(255,225,130,0.25)'
@@ -955,17 +972,17 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
     } else if (k === 'up' || k === 'num' || k === 'spec') {
       const col = k === 'up' ? '#ffd23f' : k === 'num' ? '#35e0ff' : '#ff3fa4'
       const lit = k === 'up' ? s.ent.up : k === 'num' ? s.ent.num : s.ent.spec
-      const inCone = s.inLight && s.filterT <= 0
-      ctx.shadowColor = inCone ? '#ff4d5e' : col
+      const read = s.inLight && s.filterT <= 0
+      ctx.shadowColor = read ? '#ff4d5e' : col
       ctx.shadowBlur = 10
-      ctx.fillStyle = inCone ? 'rgba(255,77,94,0.3)' : 'rgba(10,18,51,0.85)'
+      ctx.fillStyle = read ? 'rgba(255,77,94,0.3)' : 'rgba(10,18,51,0.85)'
       rr(ctx, x - 11, y - 11, 22, 22, 6)
       ctx.fill()
-      ctx.strokeStyle = inCone ? '#ff4d5e' : col
+      ctx.strokeStyle = read ? '#ff4d5e' : col
       ctx.lineWidth = 2.2
       ctx.stroke()
       ctx.shadowBlur = 0
-      ctx.fillStyle = inCone ? '#ff8f9b' : col
+      ctx.fillStyle = read ? '#ff8f9b' : col
       ctx.font = `900 14px ${FONT_UI}`
       ctx.textAlign = 'center'
       ctx.fillText(k === 'up' ? txt('A') : k === 'num' ? '7' : '#', x, y + 5)

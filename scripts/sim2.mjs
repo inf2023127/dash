@@ -61,10 +61,23 @@ const answer = (g, want) => {
   return true
 }
 // let a specific ghost land a catch on the player right now
+// the Looker's beam is cover from the ghosts, so a test that wants a catch has
+// to make sure the eye is not on the player at that moment (aim swept wide)
+const eyeOff = (g) => {
+  const L = g.looker
+  L.px = g.player.px - 2 * CS
+  L.py = g.player.py
+  L.angT = Math.PI / 2 / 0.85
+  L.retargetT = 999
+  L.dir = { x: 0, y: 0 }
+}
 const catchWith = (g, idx) => {
-  g.invulnT = 0
   g.scn.active = false
   for (let i = 0; i < 8 && !g.scn.active; i++) {
+    eyeOff(g)
+    // cleared every frame: leaving the eye's beam grants a grace beat, and that
+    // must not be what decides whether this helper lands a catch
+    g.invulnT = 0
     pin(g, g.ghosts[idx])
     E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
   }
@@ -86,7 +99,7 @@ const clearCards = (g) => {
   }
   if (g.scn.result) E.dismissScenario(g)
 }
-const walkOnto = (g, i, from = 'left') => {
+const walkOnto = (g, i, from = 'left', hold = null) => {
   const [c, r] = cellOfIdx(g, i)
   const cx = (c + 0.5) * CS
   const cy = (r + 0.5) * CS
@@ -100,6 +113,7 @@ const walkOnto = (g, i, from = 'left') => {
     g.player.py = cy - d.y * 12
     g.player.dir = { x: 0, y: 0 }
     for (let k = 0; k < 90; k++) {
+      if (hold) hold()
       g.invulnT = 999
       for (const gh of g.ghosts) gh.dead = true
       E.updateGame(g, { desired: d }, DT)
@@ -1925,6 +1939,163 @@ else fail('report & block failed: ' + JSON.stringify(evs))
 
   delete globalThis.localStorage
   wipe()
+}
+
+// ─── 25. The eye: the Looker's beam is cover — dazzled ghosts cannot take you ───
+{
+  const g = E.createGame(0)
+  g.time = 40
+  g.introT = 0
+  const eyeOn = () => {
+    const L = g.looker
+    L.dead = false
+    L.emergeT = 0
+    L.copyT = 0
+    L.px = g.player.px - 2 * CS
+    L.py = g.player.py
+    L.angT = 0 // the sweep centred on the player: the light is on them
+    L.retargetT = 999
+    L.dir = { x: 0, y: 0 }
+  }
+  const step = (n, hold) => {
+    for (let i = 0; i < n; i++) {
+      if (hold) hold()
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+      clearCards(g)
+    }
+  }
+
+  // 1. being lit and being read are the same event, seen from two sides
+  g.gear = null
+  g.filterT = 0
+  eyeOn()
+  step(1, eyeOn)
+  if (g.inCone && g.inLight) ok('the beam on the player lights them AND the eye reads them')
+  else fail('beam state wrong: inCone=' + g.inCone + ' inLight=' + g.inLight)
+  if (E.EYE_RANGE === 3.4 * CS && E.EYE_HALF === 0.55 && E.EYE_GRACE === 0.35)
+    ok('the cone drawn is the cone that works (same range and angle as the rule)')
+  else fail('the beam constants moved without the renderer: ' + E.EYE_RANGE + '/' + E.EYE_HALF)
+
+  // 2. inside it, a ghost on top of you simply is not happening
+  const lives0 = g.lives
+  const exp0 = g.exposure
+  const breach0 = g.breach.length
+  const score0 = g.score
+  for (let i = 0; i < 120; i++) {
+    eyeOn()
+    g.invulnT = 0
+    pin(g, g.ghosts[0])
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  }
+  if (!g.scn.active && g.phase === 'play' && g.lives === lives0 && g.exposure === exp0 && g.breach.length === breach0 && g.score === score0)
+    ok('a ghost touching you in the beam: no card, no heart, no leak, no score')
+  else fail('the beam leaked a catch: scn=' + g.scn.active + ' lives=' + g.lives + '/' + lives0 + ' breach=' + (g.breach.length - breach0))
+  if (g.ghosts[0].emergeT === 0) ok('the blinded ghost is not bounced or quarantined — you pass through it')
+  else fail('ghost was reset by the beam: emergeT=' + g.ghosts[0].emergeT)
+  const moved = g.ghosts.some((gh) => gh.dir.x !== 0 || gh.dir.y !== 0)
+  if (moved) ok('blind does not mean frozen: they still walk the maze')
+  else fail('blinded ghosts stopped moving entirely')
+
+  // 3. out of the light, contact is a catch again — the cover is the beam, not the ghost
+  for (const gh of g.ghosts) gh.dead = false
+  step(30, () => eyeOff(g))
+  g.invulnT = 0
+  if (catchWith(g, 0) || g.scn.active) ok('the moment the beam is off them, a ghost takes you as usual')
+  else fail('catch never resumed outside the beam')
+  clearCards(g)
+
+  // 4. and lifting the beam does not hand you to whoever was standing in it
+  eyeOn()
+  step(3, eyeOn)
+  g.invulnT = 0
+  eyeOff(g)
+  E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  if (g.invulnT >= E.EYE_GRACE - 0.02) ok('the beam lifting grants a beat of grace, not an instant catch')
+  else fail('no grace on the falling edge: invulnT=' + g.invulnT)
+
+  // 5. the helmet keeps your screen private without taking away the cover
+  g.gear = 'helmet'
+  step(1, eyeOn)
+  if (g.inCone && !g.inLight) ok('helmet up: the beam still blinds them and can no longer read you')
+  else fail('helmet state wrong: inCone=' + g.inCone + ' inLight=' + g.inLight)
+  g.gear = null
+
+  // 6. the filter blocks the read, not the blindness
+  g.filterT = 6
+  step(1, eyeOn)
+  if (g.inCone) ok('the filter costs the eye its read, not the ghosts their sight')
+  else fail('the filter stole the cover as well')
+  g.filterT = 0
+
+  // 7. the trade is real: an unprotected key tile in the beam is copied, not collected
+  const ent = findKind(g, 'up')
+  if (ent >= 0) {
+    g.ent.up = false
+    g.copyCd = 0
+    g.exposure = exp0
+    const before = g.breach.length
+    walkOnto(g, ent, 'left', eyeOn)
+    if (!g.ent.up && g.breach.length > before && g.exposure > exp0)
+      ok('walking a key tile in the light: the eye copies it instead — cover is never free')
+    else fail('the beam did not cost the tile: collected=' + g.ent.up + ' breach=' + (g.breach.length - before))
+    // and with the helmet the same tile is simply yours
+    g.gear = 'helmet'
+    g.copyCd = 0
+    walkOnto(g, ent, 'left', eyeOn)
+    if (g.ent.up) ok('the same tile in the beam is collected once the helmet hides your screen')
+    else fail('helmet did not protect the tile')
+    g.gear = null
+  } else fail('no uppercase key tile on the level to test the trade with')
+
+  // 8. the window is still yours to use: fighting out of the beam works
+  g.weapon = 'sword'
+  g.scn.active = false
+  pin(g, g.ghosts[1])
+  eyeOn()
+  step(2, eyeOn)
+  if (g.fightReady) ok('you can still start a duel while the beam hides you')
+  else fail('no fight option inside the beam: fightReady=' + g.fightReady)
+  const ready = g.fightReady
+  if (ready) {
+    E.doFight(g)
+    if (g.scn.active && g.scn.context === 'duel') ok('that duel opens like any other — the beam is a shield, not a pause')
+    else fail('duel did not open from the beam: ' + JSON.stringify(g.scn.context))
+    clearCards(g)
+  }
+
+  // 9. a 2FA stance inside the beam does not turn it back into a punishment
+  g.muteT = 8
+  for (let i = 0; i < 30; i++) {
+    eyeOn()
+    g.invulnT = 0
+    pin(g, g.ghosts[2])
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  }
+  if (!g.scn.active && g.lives === lives0) ok('muted and dazzled at once: the dazzle wins, no forced duel')
+  else fail('the mute path overrode the beam: ' + g.scn.context)
+
+  // 10. quarantine the eye and its cover goes with it
+  g.muteT = 0
+  g.looker.dead = true
+  step(2)
+  if (!g.inCone && !g.inLight) ok('a quarantined Looker leaves no beam and no cover behind')
+  else fail('dead looker still lighting the maze')
+  g.invulnT = 0
+  g.scn.active = false
+  for (const gh of g.ghosts) gh.dead = false
+  if (catchWith(g, 0) || g.scn.active) ok('with the eye gone, the ghosts hunt and catch as normal')
+  else fail('ghosts stayed blind without the Looker')
+  clearCards(g)
+
+  // 11. nothing pathological about a long stay in the light
+  g.looker.dead = false
+  for (const gh of g.ghosts) gh.dead = false
+  step(300, eyeOn)
+  const sane = Number.isFinite(g.player.px) && g.ghosts.every((gh) => Number.isFinite(gh.px) && Number.isFinite(gh.py))
+  if (sane) ok('five minutes of hiding in the light leaves every actor on the grid')
+  else fail('numbers went bad in the beam')
+  if (g.lives === lives0) ok('and it never cost a heart on the way')
+  else fail('a blinded ghost still took a heart: ' + g.lives + '/' + lives0)
 }
 
 console.log(fails ? `\nMECHANICS RESULT: FAIL (${fails})` : '\nMECHANICS RESULT: OK')

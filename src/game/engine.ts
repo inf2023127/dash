@@ -38,6 +38,14 @@ const CAT_BY_KIND: Record<GhostKind, ScnCat> = {
   clyde: 'biometric',
 }
 
+/** how far the Looker's beam reaches and how wide it opens — the renderer draws
+ *  exactly this cone, so what a player sees is what protects (and costs) them. */
+export const EYE_RANGE = 3.4 * CS
+export const EYE_HALF = 0.55
+/** a beat to get clear when the beam lifts, so a ghost waiting in the light
+ *  cannot take the moment the cover ends as a free catch */
+export const EYE_GRACE = 0.35
+
 export type ActorRef = 'blinky' | 'pinky' | 'inky' | 'clyde' | 'looker'
 
 const ACTOR_NAME: Record<ActorRef, string> = {
@@ -248,6 +256,10 @@ export interface GameState {
   onCookie: boolean
   exposed: boolean
   inLight: boolean
+  /** the eye's beam is on the cell — what it lights, it reads. `inLight` is the
+   *  leak (a helmet hides your screen); this is the cover the beam gives, and the
+   *  ghosts are blind inside it either way. */
+  inCone: boolean
   introT: number
   time: number
   player: Actor & { chompT: number; bubT: number; bubText: string }
@@ -513,6 +525,7 @@ export function createGame(lvlIdx: number): GameState {
     onCookie: false,
     exposed: false,
     inLight: false,
+    inCone: false,
     introT: 5,
     time: 0,
     player: {
@@ -617,6 +630,14 @@ function ghostDecide(s: GameState, g: Ghost) {
     const back = { x: -g.dir.x, y: -g.dir.y }
     g.dir = back
     g.desired = { ...back }
+    return
+  }
+  if (s.inCone) {
+    // flooded by the beam: the trail is gone, so they drift with whatever they
+    // were already doing instead of hunting — a window to move, not a pause
+    const pick = opts[Math.floor(Math.random() * opts.length)]
+    g.dir = pick
+    g.desired = { ...pick }
     return
   }
   if (s.muteT > 0) {
@@ -1259,13 +1280,15 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
     let diff = L.ang - angTo
     while (diff > Math.PI) diff -= Math.PI * 2
     while (diff < -Math.PI) diff += Math.PI * 2
-    s.inLight =
-      L.emergeT <= 0 &&
-      s.gear !== 'helmet' &&
-      dL < 3.4 * CS &&
-      Math.abs(diff) < 0.55
+    const lit = L.emergeT <= 0 && dL < EYE_RANGE && Math.abs(diff) < EYE_HALF
+    const was = s.inCone
+    s.inCone = lit
+    if (lit && !was) float(s, p0.px, p0.py - 14, txt('THE EYE IS ON YOU'), '#9bc6ff')
+    if (!lit && was) s.invulnT = Math.max(s.invulnT, EYE_GRACE)
+    s.inLight = lit && s.gear !== 'helmet'
   } else {
     s.inLight = false
+    s.inCone = false
   }
 
   // ---- merchant (wandering vendor ghost) ----
@@ -1598,6 +1621,8 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
   for (const g of s.ghosts) {
     if (g.dead) continue
     if (g.emergeT > 0 || g.stunT > 0 || g.blockedT > 0) continue
+    // in the eye's light you are not worth catching: no duel, no question, no heart
+    if (s.inCone) continue
     if (Math.hypot(g.px - p.px, g.py - p.py) < 15) {
       const name = GHOST_INFO[g.kind].name
       if (s.invulnT > 0) continue
