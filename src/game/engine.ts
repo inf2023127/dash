@@ -186,6 +186,9 @@ export interface FloatText {
 export interface GameEvent {
   type: string
   text?: string
+  /** the XP actually paid on a challenge win, so the toast never promises a
+   *  flat +250 for an answer that landed on the second try */
+  amount?: number
 }
 
 export interface GameState {
@@ -414,8 +417,8 @@ function stepActor(a: Actor, dist: number, block: Uint8Array, onCenter?: (c: num
   }
 }
 
-function ev(s: GameState, type: string, text?: string) {
-  s.events.push({ type, text })
+function ev(s: GameState, type: string, text?: string, amount?: number) {
+  s.events.push({ type, text, amount })
 }
 
 function burst(s: GameState, x: number, y: number, color: string, n: number, speed = 120) {
@@ -800,9 +803,25 @@ function triggerChallenge(s: GameState, cat: ScnCat, context: 'icon' | 'catch' |
   return true
 }
 
+/**
+ * Landing a challenge answer always quarantines the threat, always refunds 10
+ * exposure and always banks a shield — the safe action is paid for whoever does
+ * it. What the lesson actually measures is whether the player KNEW it, so XP and
+ * credits are paid off a tier: how many wrong taps they took on the way to the
+ * right answer. A win after a miss can never look like a first-try win — but it
+ * still pays something, because giving up is what we are trying to make less
+ * tempting than trying again.
+ */
+export const WIN_XP = [250, 150, 60]
+export const WIN_CREDITS = [5, 3, 1]
+/** which tier a win lands in; clamped, so a pile of misses never goes negative */
+export const winTier = (wrongCount: number) =>
+  Math.max(0, Math.min(WIN_XP.length - 1, Math.floor(wrongCount) || 0))
+
 function endChallenge(s: GameState, success: boolean) {
   const scn = s.scn
   const effects: string[] = []
+  let winXp = 0
   // remember it: a miss brings this question back sooner, a hit backs it off
   if (scn.qid) markQuestionResult(s.qprog, scn.qid, success)
   if (success) {
@@ -825,13 +844,25 @@ function endChallenge(s: GameState, success: boolean) {
         killed = true
       }
     }
-    s.score += 250
-    s.credits += 5
+    // the tier is read at the moment of the win: misses after the last correct
+    // tap cannot happen (the card closes), and every miss before it is counted
+    const tier = winTier(scn.ch ? scn.ch.wrongCount : 0)
+    const coin = WIN_CREDITS[tier]
+    winXp = WIN_XP[tier]
+    s.score += winXp
+    s.credits += coin
     s.exposure = Math.max(0, s.exposure - 10)
     s.bandwidth = Math.min(100, s.bandwidth + 20)
     s.shields = Math.min(4, s.shields + 1)
     s.invulnT = Math.max(s.invulnT, 1.5)
-    effects.push(txt('+250 XP'), txt('+5 credits'), txt('Exposure -10'), txt('+1 shield stored'))
+    // labels are literal txt() calls, one per tier, so the i18n guard sees them
+    effects.push(
+      tier === 0 ? txt('+250 XP') : tier === 1 ? txt('+150 XP') : txt('+60 XP'),
+      tier === 0 ? txt('+5 credits') : tier === 1 ? txt('+3 credits') : txt('+1 credit'),
+      txt('Exposure -10'),
+      txt('+1 shield stored')
+    )
+    if (tier > 0) effects.push(txt('SECOND TRY — LESS XP'))
     if (killed) effects.push(`${scn.actorName} quarantined!`)
   } else {
     // THE RULE OF THE RUN: three hearts, and every wrong answer takes one. No
@@ -892,7 +923,7 @@ function endChallenge(s: GameState, success: boolean) {
     if (scn.context !== 'catch') s.breach.push(`Challenge failed: ${scn.data ? scn.data.risk : ''}`)
   }
   scn.result = { verdict: success ? 'win' : 'fail', effects }
-  ev(s, 'scnEnd', success ? 'win' : 'fail')
+  ev(s, 'scnEnd', success ? 'win' : 'fail', success ? winXp : undefined)
 }
 
 /**

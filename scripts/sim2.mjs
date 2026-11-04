@@ -25,6 +25,13 @@ await build({
   outfile: 'scripts/.classroom.cjs',
 })
 await build({
+  entryPoints: ['src/game/i18n.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  outfile: 'scripts/.i18n-sim.cjs',
+})
+await build({
   entryPoints: ['src/game/profiles.ts'],
   bundle: true,
   format: 'cjs',
@@ -35,6 +42,10 @@ const E = require('./.engine.cjs')
 const C = require('./.challenges.cjs')
 const K = require('./.classroom.cjs')
 const P = require('./.profiles.cjs')
+// effects and shouts are translated the moment the engine pushes them, so a test
+// that looks for one has to ask for it in the language the run is playing in —
+// hard-coding the English copy would pass in EN and read as a missing chip in EL
+const { txt } = require('./.i18n-sim.cjs')
 const DT = 1 / 60
 let fails = 0
 const fail = (m) => {
@@ -360,8 +371,8 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   for (const i of corrects) E.challengeTap(s8, i)
   s8.events.length = 0
   const pinky = s8.ghosts.find((g) => g.kind === 'pinky')
-  if (s8.scn.result?.verdict === 'win' && s8.score === scoreBefore + 250 && pinky.dead)
-    ok('solving the challenge QUARANTINES Pinky and grants +250 XP')
+  if (s8.scn.result?.verdict === 'win' && s8.score === scoreBefore + E.WIN_XP[0] && pinky.dead)
+    ok(`solving the challenge QUARANTINES Pinky and grants +${E.WIN_XP[0]} XP`)
   else fail('win path failed: ' + JSON.stringify({ r: s8.scn.result, score: s8.score, dead: pinky.dead }))
   E.dismissScenario(s8)
   E.updateGame(s8, { desired: { x: 0, y: 0 } }, DT)
@@ -2288,6 +2299,143 @@ else fail('report & block failed: ' + JSON.stringify(evs))
       ok(`mission ${li + 1}: ${dots} dots to win, ${reds} red tiles waiting and unwalked — cleared anyway`)
     else fail(`mission ${li + 1} still gates the end on something else: left=${gm.left}/${dots} phase=${gm.phase}`)
   }
+}
+
+// ─── 27. Second try pays less: a win after a wrong tap is a smaller win ───
+{
+  // a privacy card is the cheapest reliable challenge to open: step on red data
+  const openPrivacy = () => {
+    const g = E.createGame(0)
+    g.time = 20
+    let pi = -1
+    for (let i = 0; i < g.pii.length; i++) if (g.pii[i]) pi = i
+    g.player.px = ((pi % g.def.cols) + 0.5) * CS
+    g.player.py = (Math.floor(pi / g.def.cols) + 0.5) * CS
+    g.player.dir = { x: 0, y: 0 }
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    return g
+  }
+  const tapWrong = (g) => {
+    const i = g.scn.ch.items.findIndex((it) => !it.correct && !it.wrong)
+    if (i >= 0) E.challengeTap(g, i)
+    return i >= 0
+  }
+  const tapRight = (g) => {
+    const idx = g.scn.ch.items.map((it, i) => (it.correct ? i : -1)).filter((i) => i >= 0)
+    for (const i of idx) E.challengeTap(g, i)
+  }
+
+  // 1. the ladder itself: top rung is the old flat reward, every miss is strictly
+  //    less, and no rung pays nothing (a try must always beat giving up)
+  let ladder = E.WIN_XP.length === E.WIN_CREDITS.length && E.WIN_XP[0] === 250 && E.WIN_CREDITS[0] === 5
+  for (let i = 1; i < E.WIN_XP.length; i++)
+    if (!(E.WIN_XP[i] < E.WIN_XP[i - 1]) || !(E.WIN_CREDITS[i] < E.WIN_CREDITS[i - 1])) ladder = false
+  if (ladder && E.WIN_XP[E.WIN_XP.length - 1] > 0 && E.WIN_CREDITS[E.WIN_CREDITS.length - 1] > 0)
+    ok('a real ladder: first try is the top rung, each miss is strictly less, none of them zero')
+  else fail(`payout ladder broken: XP=${E.WIN_XP} credits=${E.WIN_CREDITS}`)
+  if (
+    E.winTier(0) === 0 &&
+    E.winTier(1) === 1 &&
+    E.winTier(99) === E.WIN_XP.length - 1 &&
+    E.winTier(-3) === 0
+  )
+    ok('winTier clamps both ways — a pile of misses cannot reach a negative index')
+  else fail('winTier does not clamp')
+
+  // 2. first try: exactly what it always paid
+  const a = openPrivacy()
+  const aS = a.score
+  const aC = a.credits
+  const aX = a.exposure
+  const aSh = a.shields
+  const aBw = a.bandwidth
+  tapRight(a)
+  if (a.scn.result?.verdict === 'win' && a.score === aS + E.WIN_XP[0] && a.credits === aC + E.WIN_CREDITS[0])
+    ok(`a first-try win still pays the full +${E.WIN_XP[0]} / +${E.WIN_CREDITS[0]}`)
+  else fail(`first-try win changed: score +${a.score - aS} credits +${a.credits - aC}`)
+
+  // 3. one wrong tap first: still a win, still a quarantine — but a smaller prize
+  const b = openPrivacy()
+  const bS = b.score
+  const bC = b.credits
+  tapWrong(b)
+  if (!b.scn.result && b.scn.active) ok('a single wrong tap does not end the card: the right answer is still available')
+  else fail('the card closed on the first miss — a retry would be impossible')
+  tapRight(b)
+  const t1 = E.winTier(1)
+  if (b.scn.result?.verdict === 'win' && b.score === bS + E.WIN_XP[t1] && b.credits === bC + E.WIN_CREDITS[t1])
+    ok(`the same answer one tap late pays +${E.WIN_XP[t1]} / +${E.WIN_CREDITS[t1]} instead of +${E.WIN_XP[0]} / +${E.WIN_CREDITS[0]}`)
+  else fail(`retry win mispriced: score +${b.score - bS} credits +${b.credits - bC}`)
+  if (b.scn.result?.verdict === 'win' && E.WIN_XP[t1] < E.WIN_XP[0])
+    ok('and the card still reads as a win — the retry is docked, not denied')
+  else fail('a retry win was not recorded as a win')
+  if (
+    b.exposure === a.exposure &&
+    b.shields === a.shields &&
+    b.bandwidth === a.bandwidth &&
+    b.ghosts.every((g, i) => g.dead === a.ghosts[i].dead)
+  )
+    ok('only the prize shrinks: leak refund, shield, bandwidth and the quarantine are paid in full either way')
+  else fail(`containment got docked too: exp ${b.exposure}/${a.exposure} shields ${b.shields}/${a.shields}`)
+
+  // 4. the player is told, in the card, both what they got and why it was less
+  const effB = (b.scn.result?.effects ?? []).join('|')
+  if (effB.includes(`+${E.WIN_XP[t1]} XP`) && effB.includes(txt('SECOND TRY — LESS XP')))
+    ok('the result card shows the reduced number and names the reason')
+  else fail(`card not honest: ${effB}`)
+  const effA = (a.scn.result?.effects ?? []).join('|')
+  if (effA.includes(`+${E.WIN_XP[0]} XP`) && !effA.includes(txt('SECOND TRY — LESS XP')))
+    ok('a clean first try shows the full number and no apology')
+  else fail(`first-try card noise: ${effA}`)
+
+  // 5. the event carries the amount, because the HUD toast prints it
+  const winA = a.events.filter((e) => e.type === 'scnEnd' && e.text === 'win').at(-1)
+  const winB = b.events.filter((e) => e.type === 'scnEnd' && e.text === 'win').at(-1)
+  if (winA?.amount === E.WIN_XP[0] && winB?.amount === E.WIN_XP[t1])
+    ok('the win event reports the XP actually paid — the toast cannot promise +250 on a retry')
+  else fail(`event amount wrong: ${winA?.amount}/${winB?.amount}`)
+
+  // 6. misses cannot be farmed or hoarded: the second one loses the card outright,
+  //    and the fail path still costs a heart exactly as before
+  const c = openPrivacy()
+  const livesC = c.lives
+  const scoreC = c.score
+  tapWrong(c)
+  tapWrong(c)
+  if (c.scn.result?.verdict === 'fail' && c.lives === livesC - 1 && c.score === scoreC)
+    ok('two misses is a loss, not a cheap partial win: a failed card pays nothing at all')
+  else fail(`the miss budget leaked: verdict=${c.scn.result?.verdict} lives=${c.lives}/${livesC} score +${c.score - scoreC}`)
+
+  // 7. the question ledger still counts a retry as learned — the report is about
+  //    what a player keeps missing, and docking XP is not the same as not knowing it
+  const d = E.createGame(0)
+  d.time = 40
+  d.introT = 0
+  const gh = d.ghosts[0]
+  for (const g of d.ghosts) g.dead = false
+  gh.dead = false
+  d.muteT = 0
+  d.invulnT = 0
+  for (let i = 0; i < 120 && !d.scn.active && d.phase === 'play'; i++) {
+    d.invulnT = 0
+    pin(d, gh)
+    E.updateGame(d, { desired: { x: 0, y: 0 } }, DT)
+  }
+  if (d.scn.active && d.scn.ch && d.scn.qid) {
+    const qid = d.scn.qid
+    const scoreD = d.score
+    const livesD = d.lives
+    d.qprog.fail[qid] = 3
+    tapWrong(d)
+    tapRight(d)
+    if (d.scn.result?.verdict === 'win' && d.qprog.fail[qid] === 2)
+      ok('a win after a miss still backs the question off in the class ledger (it is answered knowledge)')
+    else fail(`ledger mishandled a retry: verdict=${d.scn.result?.verdict} fail=${d.qprog.fail[qid]}`)
+    const caught = d.scn.actor === 'looker' ? d.looker.dead : d.ghosts.some((g) => g.kind === d.scn.actor && g.dead)
+    if (d.score === scoreD + E.WIN_XP[1] && caught && d.lives === livesD)
+      ok('a CATCH won on the second try is docked the same way, and still costs no heart — the rule is not per card type')
+    else fail(`catch retry mishandled: score +${d.score - scoreD} actor=${d.scn.actor} dead=${caught} lives=${d.lives}/${livesD}`)
+  } else fail(`test setup: no question card opened (active=${d.scn.active} qid=${d.scn.qid})`)
 }
 
 console.log(fails ? `\nMECHANICS RESULT: FAIL (${fails})` : '\nMECHANICS RESULT: OK')

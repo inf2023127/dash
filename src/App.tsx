@@ -12,6 +12,7 @@ import {
   challengeTap,
   dismissScenario,
   doFight,
+  WIN_XP,
   openShop,
   closeShop,
   buyItem,
@@ -1999,7 +2000,9 @@ export default function App() {
         case 'scnEnd':
           if (e.text === 'win') {
             sfx.quarantine()
-            pushToast(txt('THREAT QUARANTINED! +250 XP'), 'good')
+            // the number the engine actually paid: a win after a wrong tap is a
+            // smaller win, and the toast must not promise first-try marks anyway
+            pushToast(`${txt('THREAT QUARANTINED!')} +${e.amount ?? WIN_XP[0]} XP`, 'good')
           } else {
             sfx.baitFail()
             pushToast(txt('DATA EXPOSED — the threat survives!'), 'bad')
