@@ -1972,7 +1972,7 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   step(1, eyeOn)
   if (g.inCone && g.inLight) ok('the beam on the player lights them AND the eye reads them')
   else fail('beam state wrong: inCone=' + g.inCone + ' inLight=' + g.inLight)
-  if (E.EYE_RANGE === 3.4 * CS && E.EYE_HALF === 0.55 && E.EYE_GRACE === 0.35)
+  if (E.EYE_RANGE === 3.6 * CS && E.EYE_HALF === 0.7 && E.EYE_GRACE === 0.35)
     ok('the cone drawn is the cone that works (same range and angle as the rule)')
   else fail('the beam constants moved without the renderer: ' + E.EYE_RANGE + '/' + E.EYE_HALF)
 
@@ -1996,22 +1996,32 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   if (moved) ok('blind does not mean frozen: they still walk the maze')
   else fail('blinded ghosts stopped moving entirely')
 
-  // 3. out of the light, contact is a catch again — the cover is the beam, not the ghost
+  // 3. out of the light (and out of its afterimage), contact is a catch again
   for (const gh of g.ghosts) gh.dead = false
-  step(30, () => eyeOff(g))
+  step(60, () => eyeOff(g))
   g.invulnT = 0
   if (catchWith(g, 0) || g.scn.active) ok('the moment the beam is off them, a ghost takes you as usual')
   else fail('catch never resumed outside the beam')
   clearCards(g)
 
-  // 4. and lifting the beam does not hand you to whoever was standing in it
+  // 4. the cover is a window, not a strobe: the beam leaves an afterimage, and
+  //    when it finally ends you get a beat to move instead of an instant catch
   eyeOn()
   step(3, eyeOn)
-  g.invulnT = 0
-  eyeOff(g)
-  E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
-  if (g.invulnT >= E.EYE_GRACE - 0.02) ok('the beam lifting grants a beat of grace, not an instant catch')
-  else fail('no grace on the falling edge: invulnT=' + g.invulnT)
+  step(20, () => eyeOff(g))
+  if (g.inCone && g.eyeT > 0) ok('the sweep passing over you keeps the cover a moment — hiding in the light is usable')
+  else fail('no afterimage: inCone=' + g.inCone + ' eyeT=' + g.eyeT.toFixed(3))
+  if (E.EYE_LATCH === 0.8 && E.EYE_GRACE === 0.35) ok('the window and the grace are named numbers, not scattered literals')
+  else fail('eye constants moved: ' + E.EYE_LATCH + '/' + E.EYE_GRACE)
+  let graceAtLift = 0
+  for (let i = 0; i < 60 && !graceAtLift; i++) {
+    eyeOff(g)
+    g.invulnT = 0
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    if (!g.inCone) graceAtLift = g.invulnT
+  }
+  if (graceAtLift >= E.EYE_GRACE - 0.02) ok('the cover lifting grants a beat of grace, not an instant catch')
+  else fail('no grace on the falling edge: invulnT=' + graceAtLift)
 
   // 5. the helmet keeps your screen private without taking away the cover
   g.gear = 'helmet'

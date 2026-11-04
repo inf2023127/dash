@@ -431,6 +431,8 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
   return cv
 }
 
+export const GHOST_BLIND_ALPHA = 0.12
+
 function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: number, W: number) {
   const info = GHOST_INFO[g.kind]
   const x = g.px
@@ -440,12 +442,12 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
   if (g.emergeT > 0) alpha = 0.45 + 0.35 * Math.sin(t * 9)
   const muted = s.muteT > 0 && g.emergeT <= 0 && g.stunT <= 0 && g.blockedT <= 0
   if (muted) color = '#4db8ff'
-  // in the eye's beam they cannot pick you out, so they barely read at all:
-  // the same cold blue the 2FA stance uses, thinned to a shimmer
+  // in the eye's beam they cannot pick you out, so they are effectively gone:
+  // cold blue, no glow, thin enough that the maze shows straight through them
   const blinded = s.inCone && !muted && g.emergeT <= 0
   if (blinded) {
     color = '#3f78d8'
-    alpha = 0.34 + 0.12 * Math.sin(t * 2.2)
+    alpha = GHOST_BLIND_ALPHA + 0.05 * Math.sin(t * 2.2)
   }
   if (g.blockedT > 0) color = '#8a93a6'
   if (g.stunT > 0 && Math.sin(t * 30) > 0) color = '#ffffff'
@@ -507,6 +509,11 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
     }
   }
   ctx.restore()
+
+  // the costume is part of the ghost: a dazzled one does not get to keep a bright
+  // fishing rod or a pair of binoculars floating where its body used to be
+  ctx.save()
+  ctx.globalAlpha = alpha
 
   // ---- accessories (mockup style) ----
   if (g.emergeT <= 0) {
@@ -596,6 +603,7 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
     ctx.arc(mx + 10.5, my + 3.5, 3.2, -0.9, 0.9)
     ctx.stroke()
   }
+  ctx.restore()
 
   if (g.blockedT > 0) {
     ctx.fillStyle = 'rgba(5,9,28,0.92)'

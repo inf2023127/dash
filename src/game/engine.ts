@@ -40,11 +40,14 @@ const CAT_BY_KIND: Record<GhostKind, ScnCat> = {
 
 /** how far the Looker's beam reaches and how wide it opens — the renderer draws
  *  exactly this cone, so what a player sees is what protects (and costs) them. */
-export const EYE_RANGE = 3.4 * CS
-export const EYE_HALF = 0.55
+export const EYE_RANGE = 3.6 * CS
+export const EYE_HALF = 0.7
 /** a beat to get clear when the beam lifts, so a ghost waiting in the light
  *  cannot take the moment the cover ends as a free catch */
 export const EYE_GRACE = 0.35
+/** the sweep crosses you in under a second, which would strobe the cover on and
+ *  off; the light leaves this much afterimage so hiding in it is a real window */
+export const EYE_LATCH = 0.8
 
 export type ActorRef = 'blinky' | 'pinky' | 'inky' | 'clyde' | 'looker'
 
@@ -260,6 +263,8 @@ export interface GameState {
    *  leak (a helmet hides your screen); this is the cover the beam gives, and the
    *  ghosts are blind inside it either way. */
   inCone: boolean
+  /** the beam's afterimage: how long the cover holds after the light passes */
+  eyeT: number
   introT: number
   time: number
   player: Actor & { chompT: number; bubT: number; bubText: string }
@@ -526,6 +531,7 @@ export function createGame(lvlIdx: number): GameState {
     exposed: false,
     inLight: false,
     inCone: false,
+    eyeT: 0,
     introT: 5,
     time: 0,
     player: {
@@ -1282,13 +1288,17 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
     while (diff < -Math.PI) diff += Math.PI * 2
     const lit = L.emergeT <= 0 && dL < EYE_RANGE && Math.abs(diff) < EYE_HALF
     const was = s.inCone
-    s.inCone = lit
-    if (lit && !was) float(s, p0.px, p0.py - 14, txt('THE EYE IS ON YOU'), '#9bc6ff')
-    if (!lit && was) s.invulnT = Math.max(s.invulnT, EYE_GRACE)
+    s.eyeT = lit ? EYE_LATCH : Math.max(0, s.eyeT - dt)
+    s.inCone = lit || s.eyeT > 0
+    if (s.inCone && !was) float(s, p0.px, p0.py - 14, txt('THE EYE IS ON YOU'), '#9bc6ff')
+    if (!s.inCone && was) s.invulnT = Math.max(s.invulnT, EYE_GRACE)
+    // reading the screen is only while the light is actually on you — the
+    // afterimage hides you from the ghosts, it does not keep copying your key
     s.inLight = lit && s.gear !== 'helmet'
   } else {
     s.inLight = false
     s.inCone = false
+    s.eyeT = 0
   }
 
   // ---- merchant (wandering vendor ghost) ----
