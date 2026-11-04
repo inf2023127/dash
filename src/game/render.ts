@@ -1,5 +1,7 @@
 // Canvas renderer for Data-Dash. Logical size = COLS*CS x ROWS*CS, drawn at 2x.
+import { txt, FONT_UI } from './i18n'
 import { CS, GHOST_INFO, type LevelDef } from './levels'
+import { magnetOn } from './engine'
 import type { GameState, Ghost } from './engine'
 
 const SCALE = 2
@@ -59,6 +61,20 @@ function shieldIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: numb
 }
 
 /** Big comic-style speech bubble with tail (mockup style) + optional educational tip line. */
+/** Shrink the current canvas font until `text` fits `maxW`. English labels fit;
+ *  Greek ones run longer, so zone/tile captions are measured instead of assumed. */
+function fit(ctx: CanvasRenderingContext2D, text: string, maxW: number) {
+  if (maxW <= 0 || typeof ctx.measureText !== 'function') return
+  const m = /([\d.]+)px/.exec(ctx.font)
+  if (!m) return
+  let px = parseFloat(m[1])
+  let guard = 0
+  while (px > 5 && guard++ < 40 && ctx.measureText(text).width > maxW) {
+    px -= 0.5
+    ctx.font = ctx.font.replace(/[\d.]+px/, `${px}px`)
+  }
+}
+
 function drawSpeech(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -67,9 +83,9 @@ function drawSpeech(
   w: number,
   opts?: { below?: boolean; color?: string; tip?: string }
 ) {
-  ctx.font = '900 11px Nunito, sans-serif'
+  ctx.font = `900 11px ${FONT_UI}`
   const tw = ctx.measureText(text).width
-  ctx.font = '800 7px Nunito, sans-serif'
+  ctx.font = `800 7px ${FONT_UI}`
   const tip = opts?.tip && opts.tip.length > 0 ? opts.tip : ''
   const twt = tip ? ctx.measureText(tip).width : 0
   const bw = Math.max(tw, twt) + 18
@@ -100,12 +116,12 @@ function drawSpeech(
     ctx.stroke()
   }
   ctx.fillStyle = '#10131f'
-  ctx.font = '900 11px Nunito, sans-serif'
+  ctx.font = `900 11px ${FONT_UI}`
   ctx.textAlign = 'center'
   ctx.fillText(text, bx, by + 14)
   if (tip) {
     ctx.fillStyle = '#4a4f6a'
-    ctx.font = '800 7px Nunito, sans-serif'
+    ctx.font = `800 7px ${FONT_UI}`
     ctx.fillText(tip, bx, by + 27)
   }
 }
@@ -122,7 +138,7 @@ function warnTri(ctx: CanvasRenderingContext2D, x: number, y: number, s: number)
   ctx.lineWidth = 1
   ctx.stroke()
   ctx.fillStyle = '#7a5200'
-  ctx.font = '900 9px Nunito, sans-serif'
+  ctx.font = `900 9px ${FONT_UI}`
   ctx.textAlign = 'center'
   ctx.fillText('!', x, y + s * 0.45)
 }
@@ -250,9 +266,10 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
     ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2)
     ctx.shadowBlur = 0
     ctx.fillStyle = '#ffc9d0'
-    ctx.font = '800 9px Nunito, sans-serif'
+    ctx.font = `800 9px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('REPORT & BLOCK', rx + rw / 2, ry + rh / 2 + 3)
+    fit(ctx, txt('REPORT & BLOCK'), rw - 8)
+    ctx.fillText(txt('REPORT & BLOCK'), rx + rw / 2, ry + rh / 2 + 3)
     shieldIcon(ctx, rx + rw / 2, ry + 13, 7, 'rgba(255,77,94,0.45)', '#ff4d5e')
   }
 
@@ -276,9 +293,10 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
     wifiIcon(ctx, rx + 14, ry + 26, 4.6, 'rgba(61,255,138,0.9)')
     if (rw >= 3 * CS) {
       ctx.fillStyle = 'rgba(170,255,210,0.9)'
-      ctx.font = '800 9px Nunito, sans-serif'
+      ctx.font = `800 9px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('PUBLIC WI-FI ZONE', rx + rw / 2, ry + 12)
+      fit(ctx, txt('PUBLIC WI-FI ZONE'), rw - 10)
+      ctx.fillText(txt('PUBLIC WI-FI ZONE'), rx + rw / 2, ry + 12)
     }
   }
 
@@ -314,9 +332,10 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
       ctx.stroke()
     }
     ctx.fillStyle = 'rgba(160,240,255,0.95)'
-    ctx.font = '800 7.5px Nunito, sans-serif'
+    ctx.font = `800 7.5px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('QUARANTINE VAULT', x, (r + 1) * CS + 10)
+    fit(ctx, txt('QUARANTINE VAULT'), CS * 3 - 8)
+    ctx.fillText(txt('QUARANTINE VAULT'), x, (r + 1) * CS + 10)
   }
 
   // HTTPS gates
@@ -336,9 +355,10 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
     ctx.shadowBlur = 0
     lockIcon(ctx, x, y, 6, '#3dff8a')
     ctx.fillStyle = 'rgba(160,255,200,0.95)'
-    ctx.font = '800 7.5px Nunito, sans-serif'
+    ctx.font = `800 7.5px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('SECURE HTTPS', x, (r + 1) * CS + 9)
+    fit(ctx, txt('SECURE HTTPS'), CS * 2)
+    ctx.fillText(txt('SECURE HTTPS'), x, (r + 1) * CS + 9)
   }
 
   // incognito gates
@@ -357,9 +377,10 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
     ctx.shadowBlur = 0
     shieldIcon(ctx, x, y, 7, 'rgba(53,224,255,0.35)', '#35e0ff')
     ctx.fillStyle = 'rgba(170,240,255,0.95)'
-    ctx.font = '800 7.5px Nunito, sans-serif'
+    ctx.font = `800 7.5px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('INCOGNITO GATE', x, r * CS - 4)
+    fit(ctx, txt('INCOGNITO GATE'), CS * 2)
+    ctx.fillText(txt('INCOGNITO GATE'), x, r * CS - 4)
   }
 
   // phishing doors + URL banners
@@ -384,12 +405,12 @@ function buildMaze(def: LevelDef): HTMLCanvasElement {
       ctx.stroke()
     } else {
       ctx.fillStyle = col
-      ctx.font = '900 16px Nunito, sans-serif'
+      ctx.font = `900 16px ${FONT_UI}`
       ctx.textAlign = 'center'
       ctx.fillText('!', x, y + 5.5)
     }
     const url = ok ? def.realUrl : def.fakeUrl
-    ctx.font = '800 9px Nunito, sans-serif'
+    ctx.font = `800 9px ${FONT_UI}`
     const tw = ctx.measureText(url).width
     let bx = x
     const by = r === 0 ? (r + 1.5) * CS + 2 : r * CS - 11
@@ -567,9 +588,9 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
     ctx.lineWidth = 1.4
     ctx.stroke()
     ctx.fillStyle = '#ff8f9b'
-    ctx.font = '900 10px Nunito, sans-serif'
+    ctx.font = `900 10px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('BLOCKED!', x, y - 18.5)
+    ctx.fillText(txt('BLOCKED!'), x, y - 18.5)
   } else if (g.bubT > 0 && g.bubText) {
     // shout only — the lesson is revealed after the player answers the challenge
     drawSpeech(ctx, x, y - 16, g.bubText, W, { color: info.color })
@@ -577,7 +598,7 @@ function drawGhost(ctx: CanvasRenderingContext2D, g: Ghost, s: GameState, t: num
 
   if (s.introT > 0.8 && g.bubT <= 0) {
     const label = `${info.name} · ${info.role.toUpperCase()}`
-    ctx.font = '900 8px Nunito, sans-serif'
+    ctx.font = `900 8px ${FONT_UI}`
     const tw = ctx.measureText(label).width
     rr(ctx, x - tw / 2 - 7, y - 42, tw + 14, 15, 5)
     ctx.fillStyle = 'rgba(4,8,24,0.9)'
@@ -633,9 +654,9 @@ function drawGift(ctx: CanvasRenderingContext2D, s: GameState, t: number) {
     rr(ctx, x - 14, y - 24, 28, 12, 4)
     ctx.fill()
     ctx.fillStyle = '#ffffff'
-    ctx.font = '900 9px Nunito, sans-serif'
+    ctx.font = `900 9px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('FREE!', x, y - 15)
+    ctx.fillText(txt('FREE!'), x, y - 15)
   }
   ctx.restore()
 }
@@ -787,11 +808,11 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       ctx.stroke()
       ctx.shadowBlur = 0
       ctx.fillStyle = s.bait.used ? '#8a93a6' : '#ffd23f'
-      ctx.font = '900 9px Nunito, sans-serif'
+      ctx.font = `900 9px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText(s.bait.used ? 'CLAIMED' : 'FREE', x, y - 1)
+      ctx.fillText(s.bait.used ? txt('CLAIMED') : txt('FREE'), x, y - 1)
       ctx.fillStyle = s.bait.used ? '#5d6578' : '#3dff8a'
-      ctx.font = '900 10px Nunito, sans-serif'
+      ctx.font = `900 10px ${FONT_UI}`
       ctx.fillText(s.bait.used ? '' : '+500', x, y + 10)
       ctx.globalAlpha = 1
     } else {
@@ -813,9 +834,9 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       ctx.lineTo(px - 9, py + 9)
       ctx.stroke()
       ctx.fillStyle = '#ff8f9b'
-      ctx.font = '900 10px Nunito, sans-serif'
+      ctx.font = `900 10px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('LOCKED', px, py - 20)
+      ctx.fillText(txt('LOCKED'), px, py - 20)
     }
   }
 
@@ -917,10 +938,20 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
         ctx.fill()
       }
       ctx.fillStyle = col
-      ctx.font = '800 7.5px Nunito, sans-serif'
+      ctx.font = `800 7.5px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('2FA CHECKPOINT', x, y + 27)
+      fit(ctx, txt('2FA CHECKPOINT'), CS * 3 - 8)
+      ctx.fillText(txt('2FA CHECKPOINT'), x, y + 27)
       ctx.globalAlpha = 1
+      if (dim) {
+        // same story as the gates: a 3s refill ring instead of a dead-looking tile
+        const nfrac = Math.max(0, Math.min(1, 1 - s.gateCd[i] / 3))
+        ctx.strokeStyle = col
+        ctx.lineWidth = 2.2
+        ctx.beginPath()
+        ctx.arc(x, y, 15, -Math.PI / 2, -Math.PI / 2 + nfrac * Math.PI * 2)
+        ctx.stroke()
+      }
     } else if (k === 'up' || k === 'num' || k === 'spec') {
       const col = k === 'up' ? '#ffd23f' : k === 'num' ? '#35e0ff' : '#ff3fa4'
       const lit = k === 'up' ? s.ent.up : k === 'num' ? s.ent.num : s.ent.spec
@@ -935,11 +966,15 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       ctx.stroke()
       ctx.shadowBlur = 0
       ctx.fillStyle = inCone ? '#ff8f9b' : col
-      ctx.font = '900 14px Nunito, sans-serif'
+      ctx.font = `900 14px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText(k === 'up' ? 'A' : k === 'num' ? '7' : '#', x, y + 5)
-      ctx.font = '800 7px Nunito, sans-serif'
-      ctx.fillText(k === 'up' ? 'UPPERCASE' : k === 'num' ? 'NUMBER' : 'SYMBOL', x, y + 21)
+      ctx.fillText(k === 'up' ? txt('A') : k === 'num' ? '7' : '#', x, y + 5)
+      ctx.font = `800 7px ${FONT_UI}`
+      {
+        const lbl = k === 'up' ? txt('UPPERCASE') : k === 'num' ? txt('NUMBER') : txt('SYMBOL')
+        fit(ctx, lbl, CS * 3 - 8)
+        ctx.fillText(lbl, x, y + 21)
+      }
       if (lit) {
         ctx.strokeStyle = col
         ctx.lineWidth = 2
@@ -969,9 +1004,10 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       ctx.fillRect(x + 4.8, y + 4, 4.4, 4)
       ctx.shadowBlur = 0
       ctx.fillStyle = '#ffb27a'
-      ctx.font = '800 7px Nunito, sans-serif'
+      ctx.font = `800 7px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('SANDBOX MAGNET', x, y + 21)
+      fit(ctx, txt('SANDBOX MAGNET'), CS * 3 - 8)
+    ctx.fillText(txt('SANDBOX MAGNET'), x, y + 21)
     } else if (k === 'filter') {
       ctx.fillStyle = 'rgba(53,224,255,0.2)'
       ctx.strokeStyle = '#35e0ff'
@@ -989,21 +1025,29 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       ctx.lineTo(x + 5, y - 5)
       ctx.stroke()
       ctx.fillStyle = '#8ff2ff'
-      ctx.font = '800 7px Nunito, sans-serif'
+      ctx.font = `800 7px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('PRIVACY FILTER', x, y + 21)
+      fit(ctx, txt('PRIVACY FILTER'), CS * 3 - 8)
+    ctx.fillText(txt('PRIVACY FILTER'), x, y + 21)
     } else if (k === 'vpn') {
       shieldIcon(ctx, x, y, 10, 'rgba(61,255,138,0.3)', '#3dff8a')
       wifiIcon(ctx, x, y - 1, 3.8, '#3dff8a')
       ctx.fillStyle = '#3dff8a'
-      ctx.font = '800 7px Nunito, sans-serif'
+      ctx.font = `800 7px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('VPN', x, y + 21)
+      ctx.fillText(txt('VPN'), x, y + 21)
     } else if (k === 'gateP' && s.gateCd[i] > 0) {
       ctx.fillStyle = 'rgba(4,8,24,0.55)'
       ctx.beginPath()
       ctx.arc(x, y, 13, 0, Math.PI * 2)
       ctx.fill()
+      // the refill arc is what tells a player the gate is coming back, not broken
+      const gfrac = Math.max(0, Math.min(1, 1 - s.gateCd[i] / 8))
+      ctx.strokeStyle = 'rgba(53,224,255,0.85)'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(x, y, 13, -Math.PI / 2, -Math.PI / 2 + gfrac * Math.PI * 2)
+      ctx.stroke()
     } else if (k === 'bait') {
       // handled by the bait sign above (cell marker only)
     }
@@ -1041,9 +1085,9 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       const sy = p.py - 1 + bob
       shieldIcon(ctx, sx, sy, 5.5, 'rgba(47,127,224,0.95)', '#bdf3ff')
       ctx.fillStyle = '#ffffff'
-      ctx.font = '900 5.5px Nunito, sans-serif'
+      ctx.font = `900 5.5px ${FONT_UI}`
       ctx.textAlign = 'center'
-      ctx.fillText('P', sx, sy + 2)
+      ctx.fillText(txt('P'), sx, sy + 2)
     }
     if (s.level >= 3) {
       const hx = p.px + 11
@@ -1187,7 +1231,7 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
       ctx.setLineDash([])
       ctx.shadowBlur = 0
     }
-    if (s.magnetT > 0) {
+    if (magnetOn(s)) {
       ctx.strokeStyle = 'rgba(255,138,61,0.85)'
       ctx.lineWidth = 2
       ctx.beginPath()
@@ -1258,13 +1302,14 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
     ctx.lineWidth = 1
     ctx.stroke()
     ctx.fillStyle = '#b8860b'
-    ctx.font = '900 5px Nunito, sans-serif'
+    ctx.font = `900 5px ${FONT_UI}`
     ctx.textAlign = 'center'
-    ctx.fillText('C', M.px, M.py + 5.6)
+    ctx.fillText(txt('C'), M.px, M.py + 5.6)
     // name tag
     ctx.fillStyle = '#d9b8ff'
-    ctx.font = '800 6.5px Nunito, sans-serif'
-    ctx.fillText('MERCHANT', M.px, M.py - 17)
+    ctx.font = `800 6.5px ${FONT_UI}`
+    fit(ctx, txt('MERCHANT'), CS * 3)
+    ctx.fillText(txt('MERCHANT'), M.px, M.py - 17)
     ctx.restore()
     if (M.bubT > 0 && M.bubText) {
       drawSpeech(ctx, M.px, M.py - 14, M.bubText, W, { color: '#b06bff' })
@@ -1293,7 +1338,7 @@ export function renderFrame(ctx: CanvasRenderingContext2D, s: GameState, t: numb
   // floating texts
   for (const ft of s.texts) {
     ctx.globalAlpha = Math.min(1, ft.t / 0.6)
-    ctx.font = '900 13px Nunito, sans-serif'
+    ctx.font = `900 13px ${FONT_UI}`
     ctx.textAlign = 'center'
     ctx.fillStyle = ft.color
     ctx.shadowColor = 'rgba(0,0,0,0.9)'

@@ -6,7 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "node scripts/check.mjs",
+    "sim": "node scripts/sim.mjs",
+    "sim2": "node scripts/sim2.mjs",
+    "render": "node scripts/render-test.mjs",
+    "i18n": "node scripts/i18n.mjs",
+    "test": "node scripts/check.mjs && node scripts/sim.mjs && node scripts/sim2.mjs && node scripts/render-test.mjs && node scripts/app-render.mjs && node scripts/i18n.mjs",
+    "app-render": "node scripts/app-render.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",

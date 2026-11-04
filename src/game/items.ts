@@ -1,3 +1,4 @@
+import { txt } from './i18n'
 // Merchant inventory: weapons and gear the player can buy and equip.
 export interface ItemDef {
   id: string
@@ -11,44 +12,44 @@ export const ITEMS: ItemDef[] = [
   {
     id: 'sword',
     slot: 'weapon',
-    name: 'NEON SWORD',
+    name: txt('NEON SWORD'),
     price: 15,
-    desc: 'Melee duel — reach threats about 1.5 tiles away (X to fight).',
+    desc: txt('Melee duel — reach threats about 1.5 tiles away (X to fight).'),
   },
   {
     id: 'bow',
     slot: 'weapon',
-    name: 'DATA BOW',
+    name: txt('DATA BOW'),
     price: 25,
-    desc: 'Call a duel with a threat up to 6 tiles away (X to fight).',
+    desc: txt('Call a duel with a threat up to 6 tiles away (X to fight).'),
   },
   {
     id: 'laser',
     slot: 'weapon',
-    name: 'FIREWALL LASER',
+    name: txt('FIREWALL LASER'),
     price: 35,
-    desc: 'Longest reach — and +5s on every challenge timer.',
+    desc: txt('Longest reach — and +5s on every challenge timer.'),
   },
   {
     id: 'spell',
     slot: 'weapon',
-    name: 'SHIELD SPELL',
+    name: txt('SHIELD SPELL'),
     price: 45,
-    desc: 'Losing a duel no longer breaks your 2FA stance.',
+    desc: txt('Losing a duel no longer breaks your 2FA stance.'),
   },
   {
     id: 'armor',
     slot: 'gear',
-    name: 'FIREWALL ARMOR',
+    name: txt('FIREWALL ARMOR'),
     price: 20,
-    desc: 'Shatters instead of your last heart after a failed catch.',
+    desc: txt('Shatters to contain the data leak when you answer wrong.'),
   },
   {
     id: 'helmet',
     slot: 'gear',
-    name: 'PRIVACY HELMET',
+    name: txt('PRIVACY HELMET'),
     price: 30,
-    desc: 'The Looker cannot read you; +5s on every challenge timer.',
+    desc: txt('The Looker cannot read you; +5s on every challenge timer.'),
   },
 ]
 

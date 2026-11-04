@@ -1,5 +1,5 @@
 // Targeted mechanics test: entropy key, quarantine vault + magnet,
-// shoulder-surfing Looker, and the bait & switch tunnel.
+// shoulder-surfing Looker, the bait & switch tunnel, and Classroom Mode.
 import { build } from 'esbuild'
 import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
@@ -10,7 +10,31 @@ await build({
   platform: 'node',
   outfile: 'scripts/.engine.cjs',
 })
+await build({
+  entryPoints: ['src/game/challenges.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  outfile: 'scripts/.challenges.cjs',
+})
+await build({
+  entryPoints: ['src/game/classroom.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  outfile: 'scripts/.classroom.cjs',
+})
+await build({
+  entryPoints: ['src/game/profiles.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  outfile: 'scripts/.profiles.cjs',
+})
 const E = require('./.engine.cjs')
+const C = require('./.challenges.cjs')
+const K = require('./.classroom.cjs')
+const P = require('./.profiles.cjs')
 const DT = 1 / 60
 let fails = 0
 const fail = (m) => {
@@ -19,6 +43,94 @@ const fail = (m) => {
 }
 const ok = (m) => console.log('  ✓ ' + m)
 const CS = 32
+// answer the open challenge the way the UI does, then dismiss the result card
+const answer = (g, want) => {
+  const ch = g.scn.ch
+  if (!ch) return false
+  if (want) {
+    const i = ch.items.findIndex((it) => it.correct)
+    if (i >= 0) E.challengeTap(g, i)
+  } else {
+    for (let k = 0; k < ch.items.length + 2 && !g.scn.result; k++) {
+      const bad = ch.items.findIndex((it) => !it.correct && !it.wrong)
+      if (bad < 0) break
+      E.challengeTap(g, bad)
+    }
+  }
+  if (g.scn.result) E.dismissScenario(g)
+  return true
+}
+// let a specific ghost land a catch on the player right now
+const catchWith = (g, idx) => {
+  g.invulnT = 0
+  g.scn.active = false
+  for (let i = 0; i < 8 && !g.scn.active; i++) {
+    pin(g, g.ghosts[idx])
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  }
+  return g.scn.active && g.scn.context === 'catch'
+}
+const cellOfIdx = (g, i) => [i % g.def.cols, Math.floor(i / g.def.cols)]
+const findKind = (g, kind) => g.kinds.indexOf(kind)
+// kind tiles only fire as the player CROSSES their centre: nudge them off-centre
+// once (not every frame, or they never arrive) and let them walk in
+// an open awareness card freezes the sim, so any walk helper has to settle it.
+// Picking only the first right answer is not enough when a card asks for several.
+const clearCards = (g) => {
+  for (let k = 0; k < 8 && g.scn.active && !g.scn.result; k++) {
+    const ch = g.scn.ch
+    if (!ch) break
+    const i = ch.items.findIndex((it) => it.correct && !it.picked)
+    if (i < 0) break
+    E.challengeTap(g, i)
+  }
+  if (g.scn.result) E.dismissScenario(g)
+}
+const walkOnto = (g, i, from = 'left') => {
+  const [c, r] = cellOfIdx(g, i)
+  const cx = (c + 0.5) * CS
+  const cy = (r + 0.5) * CS
+  const SIDES = { right: { x: -1, y: 0 }, left: { x: 1, y: 0 }, above: { x: 0, y: 1 }, below: { x: 0, y: -1 } }
+  // the mover only starts if the cell AHEAD of the nudge is open, so a tile stuck
+  // against a wall needs to be entered from whichever side actually connects
+  const tries = [from, ...Object.keys(SIDES).filter((k) => k !== from)]
+  for (const key of tries) {
+    const d = SIDES[key]
+    g.player.px = cx - d.x * 12
+    g.player.py = cy - d.y * 12
+    g.player.dir = { x: 0, y: 0 }
+    for (let k = 0; k < 90; k++) {
+      g.invulnT = 999
+      for (const gh of g.ghosts) gh.dead = true
+      E.updateGame(g, { desired: d }, DT)
+      clearCards(g)
+      if (Math.abs(g.player.px - cx) < 1 && Math.abs(g.player.py - cy) < 1) break
+    }
+    if (Math.abs(g.player.px - cx) < 1 && Math.abs(g.player.py - cy) < 1) break
+  }
+  return { cx, cy }
+}
+// let the world run for a while with the player parked exactly where they stand
+// (dir must be zeroed too, or the tile-based mover keeps sliding down the corridor)
+const idle = (g, seconds) => {
+  g.player.dir = { x: 0, y: 0 }
+  for (let k = 0; k < Math.round(seconds / DT); k++) {
+    g.invulnT = 999
+    for (const gh of g.ghosts) gh.dead = true
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    clearCards(g)
+  }
+}
+const pin = (g, gh) => {
+  gh.dead = false
+  gh.emergeT = 0
+  gh.stunT = 0
+  gh.blockedT = 0
+  gh.cornerT = 0
+  gh.mode = 'chase'
+  gh.px = g.player.px
+  gh.py = g.player.py
+}
 
 const s = E.createGame(0)
 const drain = () => {
@@ -302,16 +414,23 @@ else fail('report & block failed: ' + JSON.stringify(evs))
 {
   const s10 = E.createGame(0)
   s10.time = 20
-  s10.score = 1495
+  // ranks are paced off what this maze can pay out, so drive them by the step
+  // size instead of a hardcoded score that only made sense on one map
+  s10.score = s10.rankStep - 5
   E.updateGame(s10, { desired: { x: 0, y: 0 } }, DT) // eats start-cell pellet (+10)
   s10.events.length = 0
-  if (s10.level === 2 && s10.shieldCharge === true) ok('rank 2 unlocks Data Shield at 1500 pts')
-  else fail('rank 2 failed: level=' + s10.level + ' charge=' + s10.shieldCharge + ' score=' + s10.score)
-  s10.score = 3000
+  if (s10.level === 2 && s10.shieldCharge === true) ok(`rank 2 unlocks Data Shield at ${s10.rankStep} pts (maze-paced)`)
+  else fail('rank 2 failed: level=' + s10.level + ' charge=' + s10.shieldCharge + ' score=' + s10.score + ' step=' + s10.rankStep)
+  s10.score = s10.rankStep * 2 + 5
   E.updateGame(s10, { desired: { x: 0, y: 0 } }, DT)
   s10.events.length = 0
   if (s10.level === 3) ok('rank 3 unlocks Focus Mode (slower ghosts)')
   else fail('rank 3 failed: level=' + s10.level)
+  s10.score = s10.rankStep * 4 + 5
+  E.updateGame(s10, { desired: { x: 0, y: 0 } }, DT)
+  s10.events.length = 0
+  if (s10.level === 5) ok('one big award cascades all the way to rank 5 in a single frame')
+  else fail('rank cascade failed: level=' + s10.level + ' score=' + s10.score)
 }
 
 // 9. merchant: shop opens, purchase equips gear, weapon duel via FIGHT
@@ -396,14 +515,16 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   bk2.py = s13.player.py
   E.updateGame(s13, { desired: { x: 0, y: 0 } }, DT)
   s13.events.length = 0
+  const expBefore13 = s13.exposure
   if (s13.scn.active) {
     const wrongs = s13.scn.ch.items.map((it, i) => (!it.correct ? i : -1)).filter((i) => i >= 0)
     E.challengeTap(s13, wrongs[0])
     s13.events.length = 0
     E.challengeTap(s13, wrongs[1])
     s13.events.length = 0
-    if (s13.lives === 3 && s13.gear === null) ok('armor shatters and saves the heart')
-    else fail('armor failed: ' + JSON.stringify({ lives: s13.lives, gear: s13.gear }))
+    if (s13.lives === 2 && s13.gear === null && s13.exposure === expBefore13)
+      ok('a wrong answer costs a heart and the armor contains the leak')
+    else fail('armor/heart rule: ' + JSON.stringify({ lives: s13.lives, gear: s13.gear, exp: [expBefore13, s13.exposure] }))
   } else {
     fail('armor scenario did not start')
   }
@@ -431,6 +552,1379 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   s14.events.length = 0
   if (bk.bubT > 0 && bk.bubText !== '') ok('close ghost shouts its lure bubble')
   else fail('close ghost did not talk')
+}
+
+
+// ── 15. getting caught always asks a question — once, about that threat ─────
+{
+  const g = E.createGame(0)
+  const st = g
+  st.time = 60
+  const CATS = { blinky: 'phish', pinky: 'privacy', inky: 'bully', clyde: 'biometric' }
+  const step = (n) => {
+    for (let i = 0; i < n; i++) E.updateGame(st, { desired: { x: 0, y: 0 } }, DT)
+    st.events.length = 0
+  }
+  const catsOf = (qid) => (C.QUESTIONS.find((q) => q.id === qid) || {}).cats || []
+  // drop a ghost right on top of the player until it lands a hit
+  const caughtBy = (idx) => {
+    const gh = st.ghosts[idx]
+    st.invulnT = 0
+    st.scn.active = false
+    const before = st.scn.qid
+    pin(st, gh)
+    for (let i = 0; i < 6 && !(st.scn.active && st.scn.qid !== before); i++) {
+      pin(st, gh)
+      step(1)
+    }
+    return st.scn.active && st.scn.qid !== before ? st.scn.qid : null
+  }
+
+  const q1 = caughtBy(2) // inky = biometric
+  if (q1 && st.scn.context === 'catch') ok('a ghost catch opens a question')
+  else fail('catch opened no question (qid=' + q1 + ', active=' + st.scn.active + ')')
+  if (catsOf(q1).includes(CATS.inky)) ok('the question matches the ghost that caught you')
+  else fail('off-topic question after an inky catch: ' + q1 + ' ' + JSON.stringify(catsOf(q1)))
+  step(60) // player is frozen inside the modal: nothing must re-fire
+  const spam = st.breach.filter((b) => b.startsWith('Caught by')).length
+  if (spam === 1) ok('one catch = one penalty, no per-frame spam')
+  else fail('catch re-fired: ' + spam + ' breach entries')
+
+  answer(st, true)
+  step(4)
+  const q2 = caughtBy(2)
+  if (q2 && q2 !== q1) ok('back-to-back catches get different questions')
+  else fail('question repeated immediately: ' + q1 + ' -> ' + q2)
+  answer(st, false) // get it wrong on purpose
+  step(4)
+  for (let i = 0; i < 3; i++) {
+    const q = caughtBy(2)
+    if (q) {
+      if (q === q2) {
+        ok('a question you failed comes back sooner than a fresh one')
+        break
+      }
+      answer(st, true)
+      step(4)
+      if (i === 2) fail('failed question never came back (last: ' + q + ')')
+    } else {
+      fail('catch ' + (i + 3) + ' opened no question')
+      break
+    }
+  }
+  const rec = { seen: st.qprog.seen[q2] || 0, fail: st.qprog.fail[q2] || 0 }
+  if (rec.seen >= 2 && rec.fail >= 1 && st.qprog.last) ok('question memory records asks and misses')
+  else fail('no progress recorded: ' + JSON.stringify(rec))
+
+  // the per-category ration must expire (it used to be set and never decremented)
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.scnCooldown.privacy = 20
+    for (let i = 0; i < 60; i++) E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    if (g.scnCooldown.privacy < 20 && g.scnCooldown.privacy > 18) ok('idle-puzzle cooldown decays with time')
+    else fail('scnCooldown never decayed: ' + g.scnCooldown.privacy + ' phase ' + g.phase)
+    // a catch is never muted by that ration: it is the lesson, not a bonus puzzle
+    g.invulnT = 0
+    pin(g, g.ghosts[2])
+    let opened = false
+    for (let i = 0; i < 6 && !opened; i++) {
+      pin(g, g.ghosts[2])
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+      opened = g.scn.active && g.scn.context === 'catch'
+    }
+    if (opened) ok('a ghost catch is never muted by the puzzle cooldown')
+    else fail('catch suppressed by category cooldown')
+  }
+
+  // an invulnerable player parked inside a ghost must not re-trigger every frame
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.invulnT = 0
+    pin(g, g.ghosts[2])
+    for (let i = 0; i < 6 && !g.scn.active; i++) {
+      pin(g, g.ghosts[2])
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    }
+    answer(g, true) // win: heart kept, 1.5s of grace, ghost not removed
+    const afterWin = g.breach.filter((b) => b.startsWith('Caught by')).length
+    const invuln = g.invulnT
+    for (let i = 0; i < 30; i++) {
+      pin(g, g.ghosts[2])
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    }
+    const during = g.breach.filter((b) => b.startsWith('Caught by')).length
+    if (invuln > 0 && during === afterWin) ok('grace window after a catch: no re-trigger while invulnerable')
+    else fail('spam during invulnerability: ' + (during - afterWin) + ' extra catches (invuln ' + invuln.toFixed(2) + ')')
+    let nextQ = null
+    for (let i = 0; i < 600 && !nextQ; i++) {
+      pin(g, g.ghosts[2])
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+      if (g.scn.active && g.scn.qid) nextQ = g.scn.qid
+    }
+    if (nextQ) ok('the next catch after the grace window asks again')
+    else fail('no question on the catch after the grace window')
+  }
+}
+
+
+// ── 16. a bought weapon must always be able to start the duel it promises ───
+{
+  const CS_ = 32
+  const weaponsFor = (id, reachCells) => {
+    const g = E.createGame(0)
+    g.time = 60
+    g.credits = 99
+    g.player.px = g.merchant.px
+    g.player.py = g.merchant.py
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    E.openShop(g)
+    g.shopStock = [id, 'armor', 'helmet']
+    E.buyItem(g, 0)
+    if (g.weapon !== id) return { fail: 'purchase did not equip the weapon' }
+    E.closeShop(g) // a real player leaves the counter before swinging
+    // burn the optional-puzzle ration and heat up every category cooldown, the
+    // way a long level does, then demand the duel the weapon advertises
+    g.scnCount = 9
+    for (const k of Object.keys(g.scnCooldown)) g.scnCooldown[k] = 40
+    g.fightCd = 0
+    const gh = g.ghosts[1]
+    gh.dead = false
+    gh.emergeT = 0
+    gh.stunT = 0
+    gh.blockedT = 0
+    gh.px = g.player.px + reachCells * CS_
+    gh.py = g.player.py
+    const evBefore = g.events.length
+    E.doFight(g)
+    const denied = g.events.slice(evBefore).some((e) => e.type === 'deny')
+    return { g, opened: g.scn.active && g.scn.context === 'duel', denied, actor: g.scn.actor }
+  }
+  for (const [id, cells] of [
+    ['sword', 1],
+    ['bow', 5],
+    ['laser', 6],
+    ['spell', 7],
+  ]) {
+    const r = weaponsFor(id, cells)
+    if (r.fail) {
+      fail(`${id}: ${r.fail}`)
+      continue
+    }
+    if (r.opened) ok(`${id}: FIGHT opens the duel even with the puzzle ration spent`)
+    else fail(`${id}: FIGHT did nothing (scn.active=${r.g.scn.active} denied=${r.denied})`)
+    if (!r.denied) ok(`${id}: no false "denied" sting on a landed blow`)
+    else fail(`${id}: duel opened AND denied in the same press`)
+  }
+  // a whiff must tell the player instead of failing silently
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.weapon = 'sword'
+    g.fightCd = 0
+    for (const gh of g.ghosts) {
+      gh.px = g.player.px + 40 * CS_
+      gh.py = g.player.py
+    }
+    const before = [...g.events]
+    E.doFight(g)
+    const denied = g.events.length > before.length && g.events[g.events.length - 1].type === 'deny'
+    if (denied) ok('an out-of-range swing says "No threat in range!"')
+    else fail('out-of-range swing was silent')
+  }
+  // and the fight may not be announced when it cannot open (challenge already up)
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.weapon = 'laser'
+    g.fightCd = 0
+    pin(g, g.ghosts[0])
+    for (let i = 0; i < 8 && !g.scn.active; i++) {
+      pin(g, g.ghosts[0])
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    }
+    const eventsBefore = g.events.length
+    g.events.length = 0
+    E.doFight(g) // a catch question is already on screen: the swing must not lie
+    const lied = g.events.some((e) => e.type === 'fight')
+    if (!lied) ok('no fake "you challenge" sting while a challenge is already up')
+    else fail('doFight announced a duel that never opened')
+  }
+}
+
+
+// ── 17. the FIGHT prompt must only light up when a swing can actually land ──
+{
+  const g = E.createGame(0)
+  g.time = 60
+  const gh = g.ghosts[0]
+  const clear = () => {
+    for (const x of g.ghosts) {
+      x.dead = false
+      x.emergeT = 0
+      x.stunT = 0
+      x.blockedT = 0
+      x.px = g.player.px + 400
+      x.py = g.player.py
+    }
+  }
+  clear()
+  E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  if (!g.fightReady) ok('no weapon: FIGHT stays dark')
+  else fail('FIGHT promised a duel with no weapon in hand')
+  g.weapon = 'sword'
+  E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  if (!g.fightReady) ok('weapon but nothing in reach: FIGHT stays dark')
+  else fail('FIGHT pulsed with no target')
+  gh.px = g.player.px + 24
+  gh.py = g.player.py
+  E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  if (g.fightReady) ok('weapon + threat in reach: FIGHT lights up')
+  else fail('FIGHT stayed dark while a threat was 24px away')
+  // and the pulse must never lie: a ready flag means doFight opens the duel
+  g.fightCd = 0
+  E.doFight(g)
+  if (g.scn.active && g.scn.context === 'duel') ok('a ready FIGHT always turns into a duel')
+  else fail('fightReady was true but doFight opened nothing')
+  // a stunned / quarantined ghost must not count as a target
+  const g2 = E.createGame(0)
+  g2.time = 60
+  g2.weapon = 'laser'
+  g2.fightCd = 0
+  for (const x of g2.ghosts) {
+    x.px = g2.player.px + 30
+    x.py = g2.player.py
+    x.stunT = 2
+  }
+  E.updateGame(g2, { desired: { x: 0, y: 0 } }, DT)
+  if (!g2.fightReady) ok('stunned threats are not duel targets')
+  else fail('FIGHT pulsed at a stunned ghost')
+}
+
+
+// ── 18. every other Merchant item must pay off in a real run ───────────────
+{
+  const buyAndWear = (g, id) => {
+    g.credits = 99
+    g.player.px = g.merchant.px
+    g.player.py = g.merchant.py
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    E.openShop(g)
+    g.shopStock = [id, 'sword', 'bow']
+    E.buyItem(g, 0)
+    E.closeShop(g)
+  }
+
+  // a stored shield must not swallow the catch any more: the question is asked,
+  // and the shield only decides the price of losing it
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.shields = 2
+    g.lives = 3
+    const expBefore18 = g.exposure
+    const opened = catchWith(g, 2)
+    if (opened) ok('stored shields no longer skip the catch question')
+    else fail('shields swallowed the catch: no question opened')
+    answer(g, false)
+    if (g.lives === 2) ok('nothing vetoes the heart rule: a wrong answer costs one heart')
+    else fail('the shield wrongly protected the heart (' + g.lives + ' lives left)')
+    if (g.shields === 1 && g.exposure - expBefore18 < 0.5)
+      ok('the stored shield was spent containing the leak instead')
+    else fail('shield did not soak the leak: ' + JSON.stringify({ shields: g.shields, exp: [expBefore18, g.exposure] }))
+    // and winning a catch spends nothing at all
+    const g2 = E.createGame(0)
+    g2.time = 60
+    g2.shields = 2
+    catchWith(g2, 2)
+    answer(g2, true)
+    if (g2.shields === 3) ok('a won catch spends nothing and banks +1 shield')
+    else fail('a won catch should keep 2 and bank 1, got ' + g2.shields)
+  }
+
+  // FIREWALL ARMOR, bought through the shop, pays before anything else
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.shields = 3
+    g.lives = 3
+    buyAndWear(g, 'armor')
+    if (g.gear === 'armor') ok('buying gear equips it (shop → s.gear)')
+    else fail('shop purchase did not equip the gear: ' + g.gear)
+    catchWith(g, 1)
+    answer(g, false)
+    if (g.gear === null && g.lives === 2 && g.shields === 3)
+      ok('FIREWALL ARMOR pays first: it shatters, the shields stay whole, the heart still goes')
+    else fail('armor paid wrong: gear=' + g.gear + ' lives=' + g.lives + ' shields=' + g.shields)
+    // second failed catch: no armor left, so a stored shield soaks the leak
+    catchWith(g, 1)
+    answer(g, false)
+    if (g.shields === 2 && g.lives === 1) ok('after the armor, stored shields soak the next leak and the hearts keep counting')
+    else fail('shield cascade wrong: shields=' + g.shields + ' lives=' + g.lives)
+  }
+
+  // no protections at all: the heart goes, as advertised
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.shields = 0
+    g.lives = 3
+    catchWith(g, 2)
+    answer(g, false)
+    if (g.lives === 2) ok('with nothing equipped, a lost catch costs a heart')
+    else fail(' unprotected loss miscounted: lives=' + g.lives)
+  }
+
+  // PRIVACY HELMET: standing in the Looker's light while securing a key tile is
+  // the one thing it promises to prevent. Tiles fire as the player crosses their
+  // centre, so walk them onto the 'A' tile with the cone aimed at them.
+  {
+    const reach = (g) => {
+      const W = g.def.cols
+      const li = g.kinds.indexOf('up')
+      if (li < 0) return null
+      const c = li % W
+      const r = Math.floor(li / W)
+      const cx = (c + 0.5) * CS
+      const cy = (r + 0.5) * CS
+      g.looker.emergeT = 0
+      g.looker.dead = false
+      g.copyCd = 0
+      g.invulnT = 999
+      const b0 = g.breach.length // this probe is about the Looker, not the ghosts
+      g.player.dir = { x: -1, y: 0 }
+      g.player.face = { x: -1, y: 0 }
+      let lit = false
+      for (let i = 0; i < 120 && !g.ent.up; i++) {
+        g.player.px = i === 0 ? cx + 12 : g.player.px
+        g.player.py = cy
+        g.looker.px = cx + 58
+        g.looker.py = cy
+        g.looker.angT = 0 // pin the sweep so the cone points straight at the player
+        E.updateGame(g, { desired: { x: -1, y: 0 } }, DT)
+        if (g.inLight) lit = true
+        // never match on translated copy: count the penalty instead
+        if (g.breach.length > b0) break
+      }
+      return {
+        lit,
+        breach: g.breach.length - b0,
+        copied: g.looker.copyT > 0,
+        got: g.ent.up === true,
+      }
+    }
+    const bare = reach(E.createGame(0))
+    const hedRes = reach(
+      (() => {
+        const g = E.createGame(0)
+        g.gear = 'helmet'
+        return g
+      })()
+    )
+    if (bare.lit) ok('the Looker catches you in its light without a helmet')
+    else fail('control failed: never once in the Looker light')
+    if (bare.breach > 0 && bare.copied && !bare.got)
+      ok('in the light the Looker copies the credential and the tile is lost')
+    else fail('no shoulder-surf penalty without a helmet: ' + JSON.stringify(bare))
+    if (!hedRes.lit) ok('PRIVACY HELMET keeps you out of the Looker light entirely')
+    else fail('helmet did not block the cone')
+    if (hedRes.got && hedRes.breach === 0) ok('with the helmet the tile is secured under the light, no copy')
+    else fail('helmet did not let the tile be collected: ' + JSON.stringify(hedRes))
+  }
+
+  // SHIELD SPELL: losing a duel keeps the 2FA stance
+  {
+    const duelLoss = (weapon) => {
+      const g = E.createGame(0)
+      g.time = 60
+      g.weapon = weapon
+      g.muteT = 12
+      g.fightCd = 0
+      pin(g, g.ghosts[0])
+      E.doFight(g)
+      const opened = g.scn.active && g.scn.context === 'duel'
+      answer(g, false)
+      return { opened, muteT: g.muteT }
+    }
+    const bare = duelLoss(null)
+    if (bare.opened && bare.muteT === 0) ok('losing a duel bare breaks the 2FA stance')
+    else fail('bare duel-loss wrong: ' + JSON.stringify(bare))
+    const cast = duelLoss('spell')
+    if (cast.opened && cast.muteT > 0) ok('SHIELD SPELL: the 2FA stance survives a lost duel')
+    else fail('spell did not protect the stance: ' + JSON.stringify(cast))
+  }
+
+  // FIREWALL LASER / PRIVACY HELMET timer perk on a real catch question
+  {
+    const timeMaxOf = (gearOrWeapon) => {
+      const g = E.createGame(0)
+      g.time = 60
+      for (const [slot, id] of gearOrWeapon) g[slot] = id
+      catchWith(g, 2)
+      return g.scn.ch?.timeMax ?? 0
+    }
+    const base = timeMaxOf([])
+    const laser = timeMaxOf([['weapon', 'laser']])
+    const helm = timeMaxOf([['gear', 'helmet']])
+    if (base === 20 && laser === 25 && helm === 25) ok('+5s challenge timer is granted by laser and helmet')
+    else fail('timer perk wrong: base ' + base + ' laser ' + laser + ' helmet ' + helm)
+  }
+}
+
+
+// ── 19. the counter must not sell you the same thing twice ─────────────────
+{
+  const g = E.createGame(0)
+  g.time = 60
+  g.credits = 99
+  g.player.px = g.merchant.px
+  g.player.py = g.merchant.py
+  E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+  E.openShop(g)
+  g.shopStock = ['armor', 'armor', 'sword']
+  E.buyItem(g, 0)
+  const paid = g.credits
+  g.events.length = 0
+  E.buyItem(g, 0) // the very same item is still on the shelf
+  if (g.credits === paid && g.gear === 'armor' && g.events.some((e) => e.type === 'deny'))
+    ok('re-buying an equipped item is refused and says so')
+  else fail('duplicate sale ate credits: ' + (paid - g.credits))
+}
+
+
+// ── 20. three hearts, one per wrong answer, empty = run over ───────────────
+{
+  const drainAll = () => {
+    const g = E.createGame(0)
+    g.time = 60
+    g.shields = 0
+    g.gear = null
+    const trail = [g.lives]
+    for (let n = 0; n < 3; n++) {
+      g.invulnT = 0
+      catchWith(g, 2)
+      if (!g.scn.active) break
+      answer(g, false)
+      trail.push(g.lives)
+    }
+    return { g, trail }
+  }
+  const run = drainAll()
+  if (run.g.lives === 0 || run.g.phase === 'over') {
+    if (run.g.phase === 'over' && run.g.overReason === 'lives')
+      ok('three wrong answers drain all three hearts and end the run')
+    else fail('ended for the wrong reason: ' + run.g.phase + '/' + run.g.overReason)
+  } else fail('the run survived three wrong answers: ' + JSON.stringify(run.trail))
+  if (run.trail.slice(0, 3).join('>') === '3>2>1') ok('hearts fall one at a time: 3 → 2 → 1')
+  else fail('heart ladder wrong: ' + run.trail.join('>'))
+
+  // the same rule for every kind of answer: catch, duel and tile puzzle
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.weapon = 'sword'
+    g.fightCd = 0
+    g.shields = 0
+    g.invulnT = 99
+    const gh = g.ghosts[0]
+    gh.emergeT = 0
+    gh.stunT = 0
+    gh.blockedT = 0
+    gh.px = g.player.px + 24
+    gh.py = g.player.py
+    E.doFight(g)
+    const opened = g.scn.active && g.scn.context === 'duel'
+    answer(g, false)
+    if (opened && g.lives === 2) ok('a lost duel costs a heart like any other wrong answer')
+    else fail('duel heart rule: ' + JSON.stringify({ opened, lives: g.lives }))
+  }
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.shields = 0
+    g.invulnT = 99
+    const W = g.def.cols
+    const i = Math.floor(g.player.py / CS) * W + Math.floor(g.player.px / CS)
+    g.wifi[i] = 1 // stand in the open network: an icon challenge must open
+    for (let k = 0; k < 4 && !g.scn.active; k++) E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    const opened = g.scn.active && g.scn.context === 'icon'
+    answer(g, false)
+    if (opened && g.lives === 2) ok('a failed tile puzzle costs a heart too')
+    else fail('tile-puzzle heart rule: ' + JSON.stringify({ opened, lives: g.lives }))
+  }
+  // and answering correctly never costs one
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.shields = 0
+    catchWith(g, 2)
+    answer(g, true)
+    if (g.lives === 3 && g.phase === 'play') ok('a right answer costs no heart')
+    else fail('a right answer cost something: lives ' + g.lives + ' phase ' + g.phase)
+  }
+}
+
+
+// ── 21. the Sandbox Magnet: it must vacuum dots and haul in the gift box ────
+{
+
+  // 1. picking the tile up arms the tool AND gives it something to do
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.invulnT = 999
+    const mi = findKind(g, 'magnet')
+    if (mi < 0) fail('no magnet tile in level 1')
+    else {
+      walkOnto(g, mi, 'right')
+      if (g.magnetT > 0 && g.kinds[mi] === '') ok('the Sandbox Magnet tile is collectible and arms the field')
+      else fail('magnet tile did nothing: magnetT=' + g.magnetT + ' kind=' + JSON.stringify(g.kinds[mi]))
+      if (!!g.gift) ok('grabbing the magnet guarantees a gift box to vacuum')
+      else fail('magnet armed with no gift on the board — the tool had no job')
+    }
+  }
+
+  // 2. the field pulls the box in from a safe distance — no malware, no touch
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.magnetT = 12
+    g.invulnT = 999
+    g.exposure = 0
+    const [c, r] = cellOfIdx(g, 0)
+    g.gift = { x: (Math.floor(g.player.px / CS) + 2 + 0.5) * CS, y: g.player.py, attached: false, source: 'clyde' }
+    const b0 = g.breach.length
+    for (let i = 0; i < 90 && !g.gift?.attached; i++) {
+      g.looker.px = -999
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    }
+    if (g.gift && g.gift.attached) ok('the magnet vacuums the gift box into your grip from 2 cells away')
+    else fail('box never attached: ' + JSON.stringify(g.gift))
+    if (g.breach.length === b0 && g.exposure === 0) ok('a magnetised grab never counts as opening the gift')
+    else fail('the magnet still triggered the malware: exposure=' + g.exposure.toFixed(1))
+  }
+
+  // 3. without the field, touching the box is still the malware lesson
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.invulnT = 999
+    g.magnetT = 0
+    g.exposure = 0
+    g.gift = { x: g.player.px, y: g.player.py, attached: false, source: 'clyde' }
+    const b0 = g.breach.length
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    if (g.gift === null && g.exposure > 0 && g.breach.length > b0) ok('no magnet: touching an unverified gift still runs malware')
+    else fail('control broken: ' + JSON.stringify({ gift: !!g.gift, exp: g.exposure }))
+  }
+
+  // 4. dragging it to the vault pays the quarantine
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    g.invulnT = 999
+    g.magnetT = 12
+    g.exposure = 20
+    const [c, r] = g.def.vault
+    g.gift = { x: g.player.px, y: g.player.py, attached: false, source: 'clyde' }
+    const s0 = g.score
+    for (let i = 0; i < 60 && g.gift && !g.gift.attached; i++) E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    g.player.px = (c + 0.5) * CS
+    g.player.py = (r + 0.5) * CS
+    for (let i = 0; i < 4 && g.gift; i++) {
+      g.player.px = (c + 0.5) * CS
+      g.player.py = (r + 0.5) * CS
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    }
+    if (!g.gift && g.score > s0 + 140 && g.exposure < 20) ok('the attached box quarantines at the vault: +150 and exposure down')
+    else fail('vault drop failed: ' + JSON.stringify({ gift: !!g.gift, gained: g.score - s0, exp: g.exposure }))
+  }
+
+  // 5. the field eats the dots around you, not just the one you step on
+  {
+    const probe = (magnet) => {
+      const g = E.createGame(0)
+      g.time = 60
+      g.invulnT = 999
+      g.magnetT = magnet ? 12 : 0
+      const [c, r] = g.def.player
+      // find a cell with a pellet that also has a pellet to the left
+      let target = -1
+      for (let rr = 1; rr < g.def.rows - 1 && target < 0; rr++) {
+        for (let cc = 2; cc < g.def.cols - 1; cc++) {
+          if (g.pellets[rr * g.def.cols + cc] && g.pellets[rr * g.def.cols + cc - 1] && g.kinds[rr * g.def.cols + cc] === '') {
+            target = rr * g.def.cols + cc
+            break
+          }
+        }
+      }
+      if (target < 0) return null
+      const before = g.left
+      walkOnto(g, target, 'left')
+      return { eaten: before - g.left, side: g.pellets[target - 1] }
+    }
+    const bare = probe(false)
+    const mag = probe(true)
+    if (bare && bare.eaten === 1 && bare.side === 1) ok('without the field you only eat the dot you land on')
+    else fail('control: ' + JSON.stringify(bare))
+    if (mag && mag.eaten >= 2 && mag.side === 0) ok('with the field the neighbouring dots are vacuumed too')
+    else fail('magnet vacuum: ' + JSON.stringify(mag))
+  }
+
+  // 6. rank 5 (the permanent magnet) has to be earnable in every maze
+  {
+    for (let lv = 0; lv < 3; lv++) {
+      const g = E.createGame(lv)
+      let dots = 0
+      for (const v of g.pellets) dots += v
+      const payout = dots * 10 + g.def.pii.length * 50
+      const need = g.rankStep * 4
+      const ceiling = payout + 12 * 250 // tiles, doors, gates and a few won challenges
+      if (need < ceiling * 0.6) ok(`level ${lv + 1}: rank 5 needs ${need} of a realistic ${ceiling} ceiling`)
+      else fail(`level ${lv + 1}: rank 5 needs ${need} of ${ceiling} — unreachable perk`)
+      g.score = need
+      g.time = 60
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+      if (g.level === 5) ok(`level ${lv + 1}: hitting that score really does rank you to 5`)
+      else fail(`level ${lv + 1}: rank stuck at ${g.level} with ${g.score} score`)
+      // and the perk must work with no timed pickup running at all
+      g.magnetT = 0
+      let tgt = -1
+      for (let rr = 1; rr < g.def.rows - 1 && tgt < 0; rr++) {
+        for (let cc = 2; cc < g.def.cols - 1; cc++) {
+          if (g.pellets[rr * g.def.cols + cc] && g.pellets[rr * g.def.cols + cc - 1] && g.kinds[rr * g.def.cols + cc] === '') {
+            tgt = rr * g.def.cols + cc
+            break
+          }
+        }
+      }
+      const left0 = g.left
+      walkOnto(g, tgt, 'left')
+      const ate = left0 - g.left
+      if (ate >= 2 && !g.pellets[tgt - 1]) ok(`level ${lv + 1}: rank 5 vacuums the field with no pickup active (${ate} dots in one step)`)
+      else fail(`rank 5 field inactive: ate ${ate} at level 5`)
+    }
+  }
+}
+
+// ─── 22. the small step-on tiles must recharge and stay useful all level ───
+{
+  // an open neighbour cell, entered from the side we are standing on
+  const nextTo = (g, i) => {
+    const c = i % g.def.cols
+    const r = Math.floor(i / g.def.cols)
+    for (const [dc, dr, from] of [[1, 0, 'left'], [-1, 0, 'right'], [0, 1, 'above'], [0, -1, 'below']]) {
+      const j = (r + dr) * g.def.cols + (c + dc)
+      if (!g.walls[j]) return { j, from }
+    }
+    return null
+  }
+
+  // 1. the incognito gate: a bubble now, another one eight seconds later
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    const gi = findKind(g, 'gateP')
+    if (gi < 0) fail('level 1 has no incognito gate to test')
+    else {
+      g.bubbleT = 0
+      walkOnto(g, gi, 'left')
+      if (g.bubbleT > 0 && g.bubbleT <= 5) ok('incognito gate arms a 5s privacy bubble')
+      else fail('gate armed nothing (bubbleT ' + g.bubbleT + ')')
+      if (g.gateCd[gi] > 7) ok('the gate then goes dark for 8s')
+      else fail('gate cooldown was ' + g.gateCd[gi])
+      g.bubbleT = 0
+      const t0 = g.texts.length
+      walkOnto(g, gi, 'right')
+      if (g.bubbleT <= 0) ok('a gate still on cooldown refuses to re-arm')
+      else fail('gate paid out twice inside its cooldown')
+      if (g.texts.length > t0) ok('the refused crossing is explained, not silent')
+      else fail('a cooling gate gives no feedback at all — reads as a dead tile')
+      idle(g, 8.4)
+      if (g.gateCd[gi] <= 0) ok('the gate recharges on its own (so render stops dimming it)')
+      else fail('gate never recharged, cooldown left at ' + g.gateCd[gi])
+      walkOnto(g, gi, 'left')
+      if (g.bubbleT > 0) ok('a recharged gate protects you again — not once per level')
+      else fail('gate fired exactly once per level (cooldown never counted down)')
+    }
+  }
+
+  // 2. the 2FA power node: arms on arrival, pays once, re-arms after a lap
+  {
+    const g = E.createGame(0)
+    g.time = 120
+    const pi = findKind(g, 'power')
+    if (pi < 0) fail('level 1 has no 2FA node to test')
+    else {
+      g.ent.up = g.ent.num = g.ent.spec = true
+      g.powerWarned = true // the one-off lesson card is covered elsewhere
+      g.muteT = 0
+      const s0 = g.score
+      walkOnto(g, pi, 'left')
+      if (g.muteT > 13) ok('the node with a complete key raises a 14s 2FA stance')
+      else fail('node armed muteT ' + g.muteT)
+      if (g.score - s0 === 25) ok('the node pays its 25 for the stance')
+      else fail('node paid ' + (g.score - s0))
+      const nb = nextTo(g, pi)
+      // bounce off it and straight back on within the 3s refill: refused, but loud
+      walkOnto(g, nb.j, nb.from)
+      const sb = g.score // re-measured, since the hop itself eats a dot
+      const tn = g.texts.length
+      walkOnto(g, pi, 'left')
+      if (g.score === sb && g.muteT > 10 && g.texts.length > tn)
+        ok('a node still recharging says so instead of looking dead')
+      else fail('charging node gave no explanation (score+' + (g.score - sb) + ', texts+' + (g.texts.length - tn) + ')')
+      // camping it must neither farm points nor pin the stance open
+      idle(g, 6)
+      if (g.score === sb) ok('parking on the node earns nothing more')
+      else fail('camping the node farmed ' + (g.score - sb) + ' extra points')
+      if (g.muteT > 0 && g.muteT < 9) ok('the stance ticks down while you stand there')
+      else fail('stance did not decay while camping: ' + g.muteT)
+      idle(g, 10)
+      if (g.muteT === 0) ok('the stance ends even if you never leave the node')
+      else fail('the node kept the stance alive forever: ' + g.muteT)
+      if (g.gateCd[pi] <= 0) ok('the node recharges 3s after you drained it')
+      else fail('node recharge stuck at ' + g.gateCd[pi])
+      walkOnto(g, nb.j, nb.from)
+      const s1 = g.score
+      walkOnto(g, pi, nb.from === 'left' ? 'right' : 'left')
+      if (g.muteT > 10 && g.score - s1 === 25) ok('stepping back on it raises a fresh stance')
+      else fail('node could not be re-armed (muteT ' + g.muteT + ', paid ' + (g.score - s1) + ')')
+      // a partial key must match the other half of the toast: 7s, not 5s
+      g.ent.spec = false
+      walkOnto(g, nb.j, nb.from)
+      idle(g, 3.2)
+      walkOnto(g, pi, 'left')
+      if (g.muteT > 3.5 && g.muteT <= 7) ok('a partial key arms the 7s the HUD promises')
+      else fail('partial key armed ' + g.muteT.toFixed(1) + 's, copy says 7s')
+      // an empty-handed visit is a reminder, not a reward
+      g.ent.up = g.ent.num = g.ent.spec = false
+      g.muteT = 0
+      const s2 = g.score
+      walkOnto(g, nb.j, nb.from)
+      walkOnto(g, pi, 'left')
+      if (g.score === s2 && g.muteT === 0) ok('a node without the key still pays nothing')
+      else fail('keyless node paid ' + (g.score - s2) + ' / armed ' + g.muteT)
+    }
+  }
+
+  // 3. the loop the gates feed: gate -> bubble -> secure a red PII tile, repeatedly
+  {
+    const g = E.createGame(0)
+    g.time = 120
+    const gi = findKind(g, 'gateP')
+    const cells = []
+    for (let i = 0; i < g.pii.length && cells.length < 3; i++) if (g.pii[i]) cells.push(i)
+    if (gi < 0 || cells.length < 3) fail('level 1 needs a gate and 3 PII tiles for this')
+    else {
+      g.bubbleT = 0
+      walkOnto(g, gi, 'left')
+      const e0 = g.exposure
+      const s0 = g.score
+      const c0 = g.credits
+      walkOnto(g, cells[0], 'left')
+      if (!g.pii[cells[0]] && g.exposure <= e0 && g.score - s0 >= 50 && g.credits === c0 + 2)
+        ok('a bubble charged by the gate secures the PII tile (+50, +2 credits, no leak)')
+      else
+        fail(
+          'gate-charged bubble did not secure PII: left=' + g.pii[cells[0]] + ' exposure+' + (g.exposure - e0) + ' score+' + (g.score - s0) + ' credits+' + (g.credits - c0),
+        )
+      g.bubbleT = 0
+      const e1 = g.exposure
+      walkOnto(g, cells[1], 'right')
+      if (g.exposure > e1 && g.breach.length > 0) ok('with the bubble gone, the same tile leaks instead')
+      else fail('unguarded PII tile neither leaked nor was reported (exposure+' + (g.exposure - e1) + ')')
+      idle(g, 8.4)
+      g.bubbleT = 0
+      walkOnto(g, gi, 'left')
+      const e2 = g.exposure
+      const s2 = g.score
+      walkOnto(g, cells[2], 'left')
+      if (g.bubbleT > 0 && !g.pii[cells[2]] && g.exposure <= e2 && g.score - s2 >= 50)
+        ok('the recharged gate lets you secure the NEXT tile too (whole level stays winnable)')
+      else
+        fail('second gate charge failed: bubble=' + g.bubbleT + ' left=' + g.pii[cells[2]] + ' exposure+' + (g.exposure - e2))
+    }
+  }
+
+  // 4. the bait & switch window the toast and the countdown bar both promise
+  {
+    if (E.BAIT_SECONDS !== 6) fail('BAIT_SECONDS is ' + E.BAIT_SECONDS + ' but the toast copy says 6s — update one of them')
+    else ok('the bait puzzle is the 6s the toast advertises')
+    const g = E.createGame(0)
+    g.time = 60
+    const bi = findKind(g, 'bait')
+    if (bi < 0) fail('level 1 has no bait tile to check')
+    else {
+      walkOnto(g, bi, 'left')
+      if (g.bait.active && g.bait.t > 5) ok('walking in opens the puzzle with the full window (' + g.bait.t.toFixed(1) + 's left)')
+      else fail('bait did not arm on entry: active=' + g.bait.active + ' t=' + g.bait.t.toFixed(2))
+      idle(g, 2)
+      if (g.bait.active && g.bait.t < 4.5 && g.bait.t > 3.5)
+        ok('the bar counts the real clock down (≈' + g.bait.t.toFixed(1) + 's left after 2s)')
+      else fail('bait clock not ticking for the bar: ' + g.bait.t.toFixed(2))
+    }
+  }
+
+  // 5. regression guard for the whole bug class: every cooldown must count down
+  {
+    const g = E.createGame(0)
+    g.time = 60
+    const fields = ['muteT', 'bubbleT', 'vpnT', 'magnetT', 'filterT', 'slowT', 'boostT', 'invulnT', 'reportCd', 'fightCd', 'blinkyBoostT', 'powerDenyCd', 'copyCd', 'lvlT', 'introT']
+    for (const f of fields) g[f] = 30
+    for (let i = 0; i < g.gateCd.length; i++) g.gateCd[i] = 30
+    for (const k of Object.keys(g.scnCooldown)) g.scnCooldown[k] = 30
+    g.player.bubT = 30
+    for (let k = 0; k < Math.round(1 / DT); k++) {
+      for (const gh of g.ghosts) gh.dead = true
+      E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+      if (g.scn.active) E.dismissScenario(g)
+    }
+    const stuck = fields.filter((f) => g[f] >= 30)
+    if (!stuck.length) ok(`all ${fields.length} player timers tick down each frame`)
+    else fail('timer(s) written but never decremented: ' + stuck.join(', '))
+    if (g.scnCooldown.auth < 30 && g.scnCooldown.phish < 30) ok('the challenge ration per category ticks down too')
+    else fail('scenario cooldown stuck: ' + JSON.stringify(g.scnCooldown))
+    if (g.gateCd.every((v) => v < 30)) ok('every per-cell gate/node recharge ticks down')
+    else fail('gateCd never counted down — floor tiles would fire once per level')
+    if (g.player.bubT < 30) ok('the speech bubble above the player fades')
+    else fail('player bubT never decays')
+  }
+}
+
+// ─── 23. Classroom Mode: questions written by an educator must reach the maze ───
+{
+  const goodQ = () => ({
+    id: '',
+    q: 'A stranger asks for your school name to "send you a gift". What do you do?',
+    topic: 'Stranger danger',
+    cats: ['privacy'],
+    options: ['Say it — it is only a school', 'Never — block and tell an adult', 'Share only your class'],
+    correct: 1,
+    why: 'Your school names where you are every day. A gift is never worth that.',
+  })
+  const has = (list, code) => list.includes(code)
+
+  // 1. the validator is the teacher's assistant: it says exactly what is missing
+  {
+    if (!K.draftErrors(goodQ(), []).length) ok('a complete teacher question passes validation')
+    else fail('valid question rejected: ' + K.draftErrors(goodQ(), []).join(','))
+    const cases = [
+      [{ q: 'Hi there?' }, 'Q_SHORT'],
+      [{ q: 'x'.repeat(K.LIMITS.q + 5) }, 'Q_LONG'],
+      [{ options: ['only one', 'and two'] }, 'OPT_COUNT'],
+      [{ options: ['one', '', 'two'] }, 'OPT_EMPTY'],
+      [{ options: ['same text', 'Same  text', 'other'] }, 'OPT_DUP'],
+      [{ correct: 7 }, 'CORRECT_RANGE'],
+      [{ cats: [] }, 'CAT_NONE'],
+      [{ topic: '  ' }, 'TOPIC_SHORT'],
+      [{ why: 'ok' }, 'WHY_SHORT'],
+    ]
+    let bad = 0
+    for (const [patch, code] of cases) {
+      const errs = K.draftErrors({ ...goodQ(), ...patch }, [])
+      if (!has(errs, code)) {
+        bad++
+        fail(`${code} not reported for ${JSON.stringify(patch)}`)
+      }
+    }
+    if (!bad) ok(`all ${cases.length} broken-question cases are caught by name`)
+    const dupe = K.draftErrors(goodQ(), [K.normalizeDraft(goodQ())])
+    if (has(dupe, 'DUPLICATE')) ok('the same question cannot be added twice')
+    else fail('duplicate question accepted: ' + JSON.stringify(dupe))
+    const full = []
+    for (let i = 0; i < K.MAX_QUESTIONS; i++) full.push(K.normalizeDraft({ ...goodQ(), q: 'Number ' + i + ' asks something different and long enough?' }))
+    const over = K.draftErrors(goodQ(), full)
+    if (has(over, 'LIMIT')) ok(`the pack refuses a ${K.MAX_QUESTIONS + 1}st question`)
+    else fail('pack grew past its limit: ' + JSON.stringify(over))
+    const four = { ...goodQ(), options: ['a', 'b', 'c', 'd'], correct: 3 }
+    if (!K.draftErrors(four, []).length) ok('four choices are allowed, not just three')
+    else fail('4-choice question rejected')
+  }
+
+  // 2. storage: squeeze, sanitise, remove, and never trust a hand-edited pack
+  {
+    K.clearQuestions()
+    const up = K.upsertDraft({ ...goodQ(), q: '  Someone   messages:\r\n"send a selfie". You   ', why: '  Blackmail grows in silence: block, report, tell an adult.  ' })
+    if (!up.errors.length && up.state.questions.length === 1) ok('a question typed with messy spacing is stored clean')
+    else fail('upsertDraft failed: ' + JSON.stringify(up.errors))
+    const stored = up.state.questions[0]
+    if (stored.q === 'Someone messages: "send a selfie". You' && stored.why.startsWith('Blackmail grows'))
+      ok('newlines and double spaces are collapsed, trailing blanks trimmed')
+    else fail('squeeze failed: ' + JSON.stringify([stored.q, stored.why]))
+    if (K.isClassQuestion(stored.id) && !K.isClassQuestion('public-wifi') && !K.isClassQuestion(''))
+      ok('a class question is recognisable by its id')
+    else fail('isClassQuestion mis-tagged ' + stored.id)
+    const broken = K.saveClassroom({
+      mode: 'blend',
+      questions: [
+        { id: 'cq-junk1', q: 'a question long enough to pass?', topic: 'T', cats: ['privacy'], options: ['one', 'two'], correct: 0, why: 'a reason that is long enough' },
+        { id: 'cq-junk2', q: 'a question long enough to pass?', topic: 'T', cats: ['privacy'], options: ['one', 'two', 'three'], correct: 9, why: 'a reason that is long enough' },
+        { id: 'cq-good', q: 'a question long enough to pass?', topic: 'T', cats: ['privacy'], options: ['one', 'two', 'three'], correct: 2, why: 'a reason that is long enough' },
+      ],
+    })
+    if (broken.questions.length === 1 && broken.questions[0].id === 'cq-good')
+      ok('a corrupt or hand-edited pack loses only the unusable entries')
+    else fail('sanitize kept: ' + JSON.stringify(broken.questions.map((q) => q.id)))
+    K.clearQuestions()
+    if (K.loadClassroom().questions.length === 0) ok('the pack can be emptied again')
+    else fail('clearQuestions left entries behind')
+  }
+
+  // 3. the pool the engine chooses from
+  {
+    K.clearQuestions()
+    if (K.classroomPool() === null) ok('with no pack the game asks its own questions')
+    else fail('empty pack did not fall back to the built-in bank')
+    const mk = (n, cat) =>
+      Array.from({ length: n }, (_, i) => ({
+        ...goodQ(),
+        id: '',
+        q: `Class question ${i + 1} about ${cat}: what is the safest move here, player?`,
+        cats: [cat],
+      })).map((d) => K.normalizeDraft(d))
+    const blended = K.saveClassroom({ mode: 'blend', questions: mk(2, 'bully') })
+    const poolBlend = K.classroomPool()
+    if (poolBlend.length === C.QUESTIONS.length + 2) ok('blend mode keeps the game bank and adds the class pack')
+    else fail('blend pool is ' + poolBlend.length + ', expected ' + (C.QUESTIONS.length + 2))
+    K.saveClassroom({ ...blended, mode: 'only' })
+    const poolOnly = K.classroomPool()
+    if (poolOnly.length === 2 && poolOnly.every((q) => K.isClassQuestion(q.id))) ok('only mode asks nothing but the teacher’s questions')
+    else fail('only-mode pool: ' + JSON.stringify(poolOnly.map((q) => q.id)))
+    const picked = new Set()
+    for (let i = 0; i < 120; i++) picked.add(C.buildQuestion('bully', K.newQuestionProgress?.() ?? C.newQuestionProgress(), poolOnly).id)
+    if ([...picked].every((id) => K.isClassQuestion(id)) && picked.size === 2) ok('every catch in only mode draws from the pack (120 rolls)')
+    else fail('only-mode rolls leaked: ' + [...picked].join(','))
+    const mixed = new Set()
+    for (let i = 0; i < 300; i++) mixed.add(C.buildQuestion('bully', C.newQuestionProgress(), poolBlend).id)
+    if ([...mixed].some((id) => K.isClassQuestion(id)) && [...mixed].some((id) => !K.isClassQuestion(id)))
+      ok('blend mode really asks both the class pack and the bank')
+    else fail('blend pool never used one side: ' + mixed.size + ' ids')
+    if (C.buildQuestion('phish', C.newQuestionProgress(), []).id) ok('an empty pool array falls back instead of crashing a catch')
+    else fail('empty pool array produced no question')
+  }
+
+  // 4. end to end: a ghost catch asks the teacher's question and grades it
+  {
+    const q4 = K.normalizeDraft({
+      ...goodQ(),
+      q: 'In our class chat someone posts a photo of a sleeping classmate. What do you do?',
+      topic: 'Our class rules',
+      cats: ['bully'],
+      options: ['Forward it to another chat', 'Say it must come down, and tell a teacher', 'Laugh and react'],
+      correct: 1,
+      why: 'A photo that shames someone keeps spreading the moment you forward it.',
+    })
+    K.saveClassroom({ mode: 'only', questions: [q4] })
+    const g = E.createGame(0)
+    g.time = 60
+    const lives0 = g.lives
+    if (catchWith(g, 0)) {
+      const ch = g.scn.ch
+      if (ch && ch.kind === 'question' && ch.riddle === q4.q && g.scn.qid === q4.id)
+        ok('the catch asks the teacher’s own question')
+      else fail('catch asked something else: ' + JSON.stringify(ch && { kind: ch.kind, riddle: ch.riddle }) + ' qid=' + g.scn.qid)
+      if (ch && ch.items.length === 3 && ch.items.filter((it) => it.correct).length === 1)
+        ok('the card shows the three choices with one right answer')
+      else fail('teacher card items: ' + JSON.stringify(ch && ch.items.map((it) => [it.text, it.correct])))
+      if (g.scn.data && g.scn.data.risk === q4.topic) ok('the card is headed with the teacher’s topic')
+      else fail('card topic: ' + JSON.stringify(g.scn.data))
+      answer(g, false)
+      if (g.lives === lives0 - 1 && g.qprog.fail[q4.id] === 1) ok('a wrong answer costs a heart and is remembered against that question')
+      else fail('grading broke: lives ' + g.lives + '/' + lives0 + ' fail=' + JSON.stringify(g.qprog.fail))
+      // the drill: a one-question pack must repeat, never hand out an empty card
+      E.dismissScenario(g)
+      const asked = g.qprog.seen[q4.id]
+      catchWith(g, 1)
+      if (g.scn.qid === q4.id && g.qprog.seen[q4.id] === asked + 1) ok('a one-question pack repeats instead of opening a blank card')
+      else fail('repeat ask broke: qid=' + g.scn.qid + ' seen=' + JSON.stringify(g.qprog.seen))
+      answer(g, true)
+      if (g.qprog.fail[q4.id] === 0) ok('getting it right once stops the drilling')
+      else fail('fail tally after a win: ' + JSON.stringify(g.qprog.fail))
+    } else fail('could not land a catch for the classroom test')
+    // four choices must survive into the card too
+    const q5 = K.normalizeDraft({ ...q4, id: '', q: 'A fourth option test: a link offers coins for your password. What now?', options: ['a1', 'b2', 'c3', 'd4'], correct: 3 })
+    K.saveClassroom({ mode: 'only', questions: [q5] })
+    const g2 = E.createGame(0)
+    g2.time = 60
+    if (catchWith(g2, 0) && g2.scn.ch.items.length === 4) ok('a four-choice class question renders four tiles')
+    else fail('four-choice card: ' + JSON.stringify(g2.scn.ch && g2.scn.ch.items.length))
+    K.clearQuestions()
+  }
+
+  // 5. class packs move between devices
+  {
+    K.clearQuestions()
+    const a = K.saveClassroom({ mode: 'only', questions: [K.normalizeDraft(goodQ())] })
+    const text = K.exportPack(a)
+    const re = K.importPack(text)
+    if (!re.error && re.questions.length === 1 && re.questions[0].q === a.questions[0].q && re.mode === 'only')
+      ok('an exported pack loads back identically, mode included')
+    else fail('round trip: ' + JSON.stringify(re).slice(0, 160))
+    const bare = K.importPack(JSON.stringify(a.questions))
+    if (!bare.error && bare.questions.length === 1) ok('a bare list of questions is accepted too')
+    else fail('bare array: ' + JSON.stringify(bare).slice(0, 120))
+    const junk = K.importPack('not json at all')
+    const empty = K.importPack('{"questions":[{"q":"too short","options":[1,2,3]}]}')
+    if (junk.error === 'BAD_JSON' && empty.error === 'EMPTY') ok('a broken pack is refused with a reason, never half-loaded')
+    else fail('junk handling: ' + junk.error + '/' + empty.error)
+    const merged = K.mergePack(text, false)
+    if (merged.state.questions.length === 1) ok('loading the same pack twice does not duplicate it')
+    else fail('merge duplicated: ' + merged.state.questions.length)
+    K.clearQuestions()
+  }
+
+  // 6. the whole feature must be invisible when a teacher never used it
+  {
+    K.clearQuestions()
+    const g = E.createGame(0)
+    g.time = 60
+    const ids = new Set()
+    for (let i = 0; i < 40; i++) {
+      g.scn.active = false
+      g.scn.result = null
+      g.invulnT = 999
+      if (catchWith(g, i % 4)) ids.add(g.scn.qid)
+      E.dismissScenario(g)
+    }
+    if (ids.size > 3 && [...ids].every((id) => !K.isClassQuestion(id))) ok('an untouched install still asks only the game’s own bank')
+    else fail('default behaviour changed: ' + [...ids].join(','))
+  }
+
+  // 7. starting points: a worked example, and the game's own bank to adapt
+  {
+    K.clearQuestions()
+    const ex = K.exampleDraft()
+    const exErrs = K.draftErrors(ex, [])
+    if (!exErrs.length) ok('the example question the editor offers is valid as shipped')
+    else fail('example draft would be rejected: ' + exErrs.join(','))
+    const seeded = K.seedFromBank()
+    if (seeded.added === C.QUESTIONS.length && seeded.state.questions.length === C.QUESTIONS.length)
+      ok('a teacher can copy the game’s whole bank into their pack to edit it')
+    else fail('bank copy added ' + seeded.added + ' of ' + C.QUESTIONS.length)
+    const again = K.seedFromBank()
+    if (again.added === 0) ok('a second tap adds nothing — the copy refuses duplicates')
+    else fail('second copy added ' + again.added)
+    K.saveClassroom({ ...again.state, mode: 'only' })
+    const g = E.createGame(0)
+    g.time = 60
+    catchWith(g, 0)
+    if (K.isClassQuestion(g.scn.qid)) ok('a copied bank question is asked as a class question now')
+    else fail('copied bank not used: ' + g.scn.qid)
+    K.clearQuestions()
+  }
+
+  // 8. persistence: the pack must survive a page reload, and bad storage must not
+  {
+    const store = {}
+    globalThis.localStorage = {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => {
+        store[k] = String(v)
+      },
+      removeItem: (k) => {
+        delete store[k]
+      },
+    }
+    K.clearQuestions()
+    const saved = K.upsertDraft(goodQ()).state
+    if (store['datadash-classroom']) ok('the pack is written to device storage')
+    else fail('saveClassroom never reached storage')
+    K.setMode('only')
+    K.reloadClassroom()
+    const back = K.loadClassroom()
+    if (back.questions.length === 1 && back.questions[0].q === saved.questions[0].q && back.mode === 'only')
+      ok('a reload reads the pack AND the rotation back from storage')
+    else fail('reload lost the pack: ' + JSON.stringify(back).slice(0, 120))
+    const g = E.createGame(0)
+    g.time = 60
+    catchWith(g, 0)
+    if (g.scn.qid === back.questions[0].id) ok('the engine asks the question that came out of storage')
+    else fail('engine read a different pack: ' + g.scn.qid)
+    store['datadash-classroom'] = '{{ not json'
+    K.reloadClassroom()
+    if (K.loadClassroom().questions.length === 0) ok('unreadable storage degrades to an empty pack, never a crash')
+    else fail('corrupt storage was not handled')
+    delete globalThis.localStorage
+    K.clearQuestions()
+    K.reloadClassroom()
+  }
+}
+
+// ─── 24. Profiles: one shared tablet, one row of progress per person ───
+{
+  const store = {}
+  globalThis.localStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => {
+      store[k] = String(v)
+    },
+    removeItem: (k) => {
+      delete store[k]
+    },
+  }
+  const wipe = () => {
+    for (const k of Object.keys(store)) delete store[k]
+    P.reloadRoster()
+    K.setPackScope('')
+    K.reloadClassroom()
+  }
+  const again = () => {
+    P.reloadRoster()
+    return P.loadRoster()
+  }
+  const names = (r) => r.profiles.map((p) => p.name).join('|')
+  const teacherQ = (text) => ({
+    id: '',
+    q: text,
+    topic: 'Passwords',
+    cats: ['privacy'],
+    options: ['first choice', 'second choice', 'third choice'],
+    correct: 1,
+    why: 'Because the second one is the safe habit to keep.',
+  })
+  const rows = (text) => {
+    K.clearQuestions()
+    return K.upsertDraft(teacherQ(text)).state
+  }
+
+  // 1. the pre-profile single save becomes that player's record — exactly once
+  wipe()
+  store['datadash-save'] = JSON.stringify({ hi: 4321, unlocked: 3, q: { seen: { 'q-a': 4, 'q-b': 1 }, fail: { 'q-b': 1 }, last: 'q-b' } })
+  let r = P.loadRoster()
+  let me = P.activeProfile(r)
+  if (r.profiles.length === 1 && me.hi === 4321 && me.unlocked === 3 && me.q.fail['q-b'] === 1 && me.q.seen['q-a'] === 4)
+    ok('the old global save was folded into the player’s own record')
+  else fail('legacy save not migrated: ' + JSON.stringify(me).slice(0, 140))
+  r = P.saveRoster(r)
+  r = again()
+  if (r.profiles.length === 1 && P.activeProfile(r).hi === 4321) ok('a reload never migrates a second time')
+  else fail('migration repeated on reload: ' + names(r))
+  delete store['datadash-save']
+
+  // 2. a shared class pack gets an owner, so its questions keep being asked
+  wipe()
+  store['datadash-classroom'] = JSON.stringify({ mode: 'only', questions: [{ id: 'cq-old1', q: 'Old shared question?', topic: 'T', cats: ['privacy'], options: ['a', 'b', 'c'], correct: 0, why: 'Because a is the one that keeps you safe.' }] })
+  r = P.loadRoster()
+  const teachers = P.educatorsOf(r)
+  me = P.activeProfile(r)
+  if (r.profiles.length === 2 && teachers.length === 1 && teachers[0].name === 'My Class' && me.teacher === teachers[0].id)
+    ok('an unowned class pack gained a teacher profile and the player was linked to them')
+  else fail('pack adoption wrong: ' + names(r) + ' / ' + me.teacher)
+  K.setPackScope(teachers[0].id)
+  if (K.loadClassroom().questions.length === 0) ok('a new teacher slot starts empty — the shared pack is not read twice')
+  else fail('teacher slot already had a pack')
+  if (K.adoptSharedPack(teachers[0].id) === true) {
+    const owned = K.loadClassroom()
+    if (owned.questions.length === 1 && owned.mode === 'only')
+      ok('the adopted pack is now the teacher’s own, mode and all')
+    else fail('adoption lost the pack or its rotation: ' + JSON.stringify(owned).slice(0, 120))
+  } else fail('adoptSharedPack refused a pack that had questions')
+  K.upsertDraft(teacherQ('Which of these is the strongest password?'), teachers[0].id)
+  if (K.adoptSharedPack(teachers[0].id) === false && K.loadClassroom(teachers[0].id).questions.length === 2)
+    ok('adopting twice never overwrites what the teacher has since edited')
+  else fail('adoption overwrote the teacher’s pack')
+  if (K.packScope() === teachers[0].id) ok('the ambient pack scope is shared between the editor and the engine')
+  else fail('scope disagreement: ' + K.packScope())
+  wipe()
+  if (K.adoptSharedPack('p-nope') === false) ok('an empty shared pack is not adopted')
+  else fail('empty pack adoption returned true')
+
+  // 3. names are validated, not guessed at
+  wipe()
+  r = P.loadRoster()
+  r = P.renameProfile(r, P.activeProfile(r).id, 'Maria').roster
+  if (P.nameErrors('', r.profiles).includes('NAME_EMPTY') && P.nameErrors('x', r.profiles).includes('NAME_SHORT'))
+    ok('a name that is empty or one letter is refused with a reason')
+  else fail('name length rules missing')
+  if (!P.nameErrors('Mar', [...r.profiles, { name: 'Maria' }]).length) ok('a name that is only a prefix of another is allowed')
+  else fail('false duplicate on a prefix')
+  if (P.nameErrors('Maria', r.profiles).includes('NAME_DUP')) ok('a duplicate name on the same device is refused')
+  else fail('duplicate name accepted')
+  if (P.addProfile(r, 'y'.repeat(P.NAME_MAX + 9), 'student').errors.includes('NAME_LONG')) ok('an over-long name is refused')
+  else fail('long name accepted')
+  const long = P.addProfile(r, 'Nick', 'educator')
+  if (!long.errors.length && P.activeProfile(long.roster).id === long.roster.profiles[1].id)
+    ok('a profile created on the spot is the one now on stage, ready to play')
+  else fail('addProfile did not hand the turn to the new player')
+  let big = r
+  for (let i = 0; i < P.MAX_PROFILES; i++) big = P.addProfile(big, 'Kid' + i, 'student').roster
+  if (P.addProfile(big, 'OneTooMany', 'student').errors.includes('NAME_LIMIT'))
+    ok('the roster stops at ' + P.MAX_PROFILES + ' profiles on one device')
+  else fail('profile limit not enforced: ' + big.profiles.length)
+
+  // 4. the roster keeps someone playing, and never strands a teacher link
+  wipe()
+  r = P.starterRoster()
+  const only = P.activeProfile(r).id
+  if (P.removeProfile(r, only).error === 'LAST_ONE' && P.removeProfile(r, only).roster.profiles.length === 1)
+    ok('the last profile cannot be deleted')
+  else fail('last profile was deletable')
+  r = P.addProfile(r, 'Sofia', 'student').roster
+  const sofia = r.profiles.find((p) => p.name === 'Sofia')
+  r = P.setActive(r, sofia.id)
+  r = P.removeProfile(r, only).roster
+  if (r.activeId === sofia.id) ok('deleting the player who was on stage moves the stage to the next one')
+  else fail('active profile stranded after delete: ' + r.activeId)
+  const edu = P.addProfile(r, 'Mr Papas', 'educator').roster
+  const eduId = P.activeProfile(edu).id === sofia.id ? edu.profiles.find((p) => p.name === 'Mr Papas').id : edu.activeId
+  r = P.setTeacher(edu, sofia.id, eduId)
+  if (P.activeProfile(r).teacher === eduId || r.profiles.find((p) => p.id === sofia.id).teacher === eduId) ok('a classmate can be pointed at a chosen teacher')
+  else fail('teacher link refused')
+  r = P.setKind(r, eduId, 'student')
+  if (r.profiles.find((p) => p.id === sofia.id).teacher === '') ok('a teacher who stops teaching releases their class')
+  else fail('stale teacher link survived setKind')
+  if (P.setTeacher(r, sofia.id, 'p-ghost').profiles.find((p) => p.id === sofia.id).teacher === '')
+    ok('linking to a profile that does not exist is refused')
+  else fail('ghost teacher accepted')
+
+  // 5. corrupt storage degrades, it never reaches the maze
+  wipe()
+  store['datadash-profiles'] = '{{ not json'
+  r = P.loadRoster()
+  if (r.profiles.length >= 1 && P.activeProfile(r).unlocked === 1) ok('unreadable roster storage falls back to a clean starter profile')
+  else fail('corrupt roster crashed the shape: ' + JSON.stringify(r).slice(0, 100))
+  store['datadash-profiles'] = JSON.stringify({
+    activeId: 'nobody',
+    profiles: [
+      { id: 'p1', name: '   Evil\u0000   Name   ', kind: 'educator', hi: -5, unlocked: 99, runs: 'many', q: { seen: { a: -3, b: 1e9, ['z'.repeat(200)]: 2, c: NaN }, fail: 7 } },
+      { id: 'p1', name: 'Twin', kind: 'wizard', hi: 1 },
+      null,
+      42,
+    ],
+  })
+  r = again()
+  const p1 = r.profiles[0]
+  if (r.profiles.length === 2 && p1.hi === 0 && p1.unlocked === P.MISSIONS && p1.runs === 0 && p1.name === 'Evil Name' && p1.q.seen.b === 99 && !('a' in p1.q.seen) && !('c' in p1.q.seen))
+    ok('stored numbers, strings and lists are clamped to what the game can use')
+  else fail('sanitize left junk through: ' + JSON.stringify(p1).slice(0, 170))
+  if (r.profiles[1].id !== 'p1' && r.profiles[1].kind === 'student') ok('a duplicate id and a bogus kind are repaired, not trusted')
+  else fail('dup id / bogus kind survived')
+  if (r.activeId === p1.id) ok('an activeId pointing at nobody falls back to the first profile')
+  else fail('bad activeId kept: ' + r.activeId)
+
+  // 6. a run banks scores, missions and the question tally for ONE profile
+  wipe()
+  r = P.loadRoster()
+  const kidA = P.activeProfile(r).id
+  r = P.addProfile(r, 'Kid B', 'student').roster
+  const kidB = r.profiles.find((p) => p.name === 'Kid B').id
+  r = P.recordRun(r, kidA, { hi: 900, unlocked: 2, q: { seen: { 'q-a': 1 }, fail: {} }, completed: true })
+  r = P.recordRun(r, kidA, { hi: 40, unlocked: 3, q: { seen: { 'q-a': 2, 'q-b': 1 }, fail: { 'q-b': 1 } }, completed: false })
+  r = P.recordRun(r, kidA, { hi: 1500, unlocked: 9, q: { seen: { 'q-a': 3, 'q-b': 1 }, fail: { 'q-b': 1 } }, completed: true })
+  const a = r.profiles.find((p) => p.id === kidA)
+  const b = r.profiles.find((p) => p.id === kidB)
+  if (a.hi === 1500 && a.runs === 2 && a.unlocked === P.MISSIONS) ok('a worse score never lowers the record, and only finished runs are counted')
+  else fail('run banking wrong: ' + JSON.stringify(a).slice(0, 120))
+  if (b.hi === 0 && b.runs === 0 && P.askedCount(b) === 0) ok('the classmate next to you keeps their own clean sheet')
+  else fail('a run leaked into another profile')
+  if (P.askedCount(a) === 4 && P.missedCount(a) === 1 && P.masteredCount(a) === 1) ok('the tally counts asked, missed and mastered for that player alone')
+  else fail('tally maths wrong: ' + P.askedCount(a) + '/' + P.missedCount(a) + '/' + P.masteredCount(a))
+  const top = P.topMissed(a, (id) => 'TXT:' + id, 3)
+  if (top.length === 1 && top[0].id === 'q-b' && top[0].fail === 1 && top[0].asked === 1) ok('the re-teach list names what this player keeps missing')
+  else fail('topMissed wrong: ' + JSON.stringify(top))
+  r = again()
+  if (r.profiles.find((p) => p.id === kidA).hi === 1500 && r.profiles.find((p) => p.id === kidA).runs === 2)
+    ok('progress written during play survives a page reload')
+  else fail('progress did not round trip')
+  r = P.resetProgress(r, kidA)
+  if (P.activeProfile(r).hi === 0 && r.profiles.find((p) => p.id === kidB).hi === 0 && P.askedCount(r.profiles.find((p) => p.id === kidA)) === 0)
+    ok('reset wipes one player’s record')
+  else fail('reset wrong')
+  r = P.recordRun(r, kidB, { hi: 77, unlocked: 1, q: { seen: {}, fail: {} }, completed: true })
+  if (r.profiles.find((p) => p.id === kidB).hi === 77 && r.profiles.find((p) => p.id === kidA).hi === 0)
+    ok('reset did not touch the other profiles on the device')
+  else fail('reset spilled over: ' + names(r))
+
+  // 7. whose pack the engine draws from — the whole point of profiles
+  wipe()
+  K.setPackScope('')
+  r = P.starterRoster()
+  const ms = P.addProfile(r, 'Ms Danai', 'educator').roster
+  const msId = P.activeProfile(ms).id
+  const mr = P.addProfile(ms, 'Mr Nikos', 'educator').roster
+  const mrId = P.activeProfile(mr).id
+  const s1 = P.addProfile(mr, 'Aris', 'student').roster
+  const s1Id = P.activeProfile(s1).id
+  let rr = P.setTeacher(s1, s1Id, msId)
+  const s2r = P.addProfile(rr, 'Eleni', 'student').roster
+  const s2Id = P.activeProfile(s2r).id
+  rr = P.setTeacher(s2r, s2Id, mrId)
+  if (K.MAX_QUESTIONS > 0) ok('both class packs can hold a full term of questions')
+  else fail('pack limit vanished')
+
+  K.setPackScope(msId)
+  K.clearQuestions(msId)
+  K.clearQuestions(mrId)
+  K.upsertDraft({ ...teacherQ('Which of these is the strongest password?'), }, msId)
+  K.upsertDraft(teacherQ('What does the padlock in the address bar mean?'), mrId)
+  K.setMode('only', msId)
+  K.setMode('only', mrId)
+  if (P.packScopeFor(rr, rr.profiles.find((p) => p.id === s1Id)) === msId && P.packScopeFor(rr, rr.profiles.find((p) => p.id === s2Id)) === mrId)
+    ok('each classmate resolves to their own teacher’s pack')
+  else fail('pack scope resolution wrong')
+  const aris = rr.profiles.find((p) => p.id === s1Id)
+  K.setPackScope(P.packScopeFor(rr, aris))
+  if (K.classroomPool().length === 1 && K.classroomPool()[0].q === 'Which of these is the strongest password?')
+    ok('Aris is asked Ms Danai’s question, not the other class’s')
+  else fail('wrong pack for Aris: ' + JSON.stringify(K.classroomPool()).slice(0, 120))
+  let g = E.createGame(0)
+  g.time = 60
+  catchWith(g, 0)
+  if (K.isClassQuestion(g.scn.qid)) ok('the maze really asks the question from Aris’s teacher')
+  else fail('Aris run asked ' + g.scn.qid)
+  const eleni = rr.profiles.find((p) => p.id === s2Id)
+  K.setPackScope(P.packScopeFor(rr, eleni))
+  if (K.classroomPool()[0].q === 'What does the padlock in the address bar mean?')
+    ok('switching to Eleni switches the tablet to Mr Nikos’s pack')
+  else fail('wrong pack for Eleni: ' + JSON.stringify(K.classroomPool()).slice(0, 120))
+  g = E.createGame(0)
+  g.time = 60
+  catchWith(g, 0)
+  if (g.scn.qid !== arisTeacherQid(rr, msId)) ok('Eleni is never asked the other class’s question')
+  else fail('packs bled into each other')
+  function arisTeacherQid(roster, teacher) {
+    const q = K.loadClassroom(teacher).questions[0]
+    return q ? q.id : ''
+  }
+
+  // 8. what a teacher sees about their class
+  wipe()
+  const base = P.starterRoster()
+  const t1 = P.addProfile(base, 'T1', 'educator').roster
+  const t1Id = P.activeProfile(t1).id
+  const t2r = P.addProfile(t1, 'T2', 'educator').roster
+  const t2Id = P.activeProfile(t2r).id
+  const a1 = P.addProfile(t2r, 'Anna', 'student').roster
+  const a1Id = P.activeProfile(a1).id
+  let cls = P.setTeacher(a1, a1Id, t1Id)
+  const b1 = P.addProfile(cls, 'Beno', 'student').roster
+  const b1Id = P.activeProfile(b1).id
+  cls = P.setTeacher(b1, b1Id, t2Id)
+  cls = P.recordRun(cls, a1Id, { hi: 500, unlocked: 2, q: { seen: { 'cq-x': 3, 'cq-y': 1 }, fail: { 'cq-x': 2 } }, completed: true })
+  cls = P.recordRun(cls, b1Id, { hi: 800, unlocked: 3, q: { seen: { 'cq-x': 1 }, fail: {} }, completed: true })
+  const report = P.classReport(cls, t1Id, (id) => 'L:' + id)
+  if (report.length === 1 && report[0].name === 'Anna' && report[0].missed === 2 && report[0].top[0].text === 'L:cq-x')
+    ok('a teacher’s report covers their own class, ranked by what they miss')
+  else fail('classReport wrong: ' + JSON.stringify(report).slice(0, 150))
+  const other = P.classReport(cls, t2Id, (id) => 'L:' + id)
+  if (other.length === 1 && other[0].name === 'Beno' && other[0].hi === 800) ok('the other teacher sees only their own pupils')
+  else fail('second teacher saw the wrong class')
+  if (P.classReport(P.setTeacher(cls, b1Id, ''), t1Id, (id) => 'L:' + id).length === 1)
+    ok('two teachers on one tablet never inherit each other’s unlinked kids')
+  else fail('unlinked student leaked into a class with two teachers')
+  const oneTeacher = P.removeProfile(cls, t2Id).roster
+  const solo = P.classReport(P.setTeacher(oneTeacher, b1Id, ''), t1Id, (id) => 'L:' + id)
+  const soloNames = solo.map((x) => x.name).join(',')
+  if (solo.length === 3 && solo[0].name === 'Anna' && soloNames.includes('Beno'))
+    ok('with a single teacher every classmate on the device is in the report, ranked by misses')
+  else fail('solo class fallback wrong: ' + soloNames)
+  if (P.initialsOf('Maria Kavadias') === 'MK' && P.initialsOf('') === '•') ok('avatars get real initials, and a dot for nobody')
+  else fail('initials wrong: ' + P.initialsOf('Maria Kavadias') + '/' + P.initialsOf(''))
+
+  delete globalThis.localStorage
+  wipe()
 }
 
 console.log(fails ? `\nMECHANICS RESULT: FAIL (${fails})` : '\nMECHANICS RESULT: OK')

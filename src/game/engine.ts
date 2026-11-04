@@ -3,6 +3,7 @@
 let GW = 19
 let GH = 15
 
+import { txt } from './i18n'
 import {
   CS,
   LEVELS,
@@ -17,9 +18,19 @@ import {
   type BuiltLevel,
 } from './levels'
 import { pickScenario, type ScnCat } from './scenarios'
-import { buildChallenge, buildQuestion, type Challenge } from './challenges'
+import {
+  buildChallenge,
+  buildQuestion,
+  markQuestionAsked,
+  markQuestionResult,
+  newQuestionProgress,
+  type Challenge,
+  type QuestionProgress,
+} from './challenges'
 import { ITEMS, itemById, WEAPON_RANGE } from './items'
+import { classroomPool } from './classroom'
 
+const CAT_KEYS: ScnCat[] = ['phish', 'privacy', 'biometric', 'network', 'bully', 'auth']
 const CAT_BY_KIND: Record<GhostKind, ScnCat> = {
   blinky: 'phish',
   pinky: 'privacy',
@@ -30,42 +41,42 @@ const CAT_BY_KIND: Record<GhostKind, ScnCat> = {
 export type ActorRef = 'blinky' | 'pinky' | 'inky' | 'clyde' | 'looker'
 
 const ACTOR_NAME: Record<ActorRef, string> = {
-  blinky: 'BLINKY THE PHISH BOT',
-  pinky: 'PINKY THE SNOOPER',
-  inky: 'INKY THE TOXIC TROLL',
-  clyde: 'CLYDE THE AD-TRACKER',
-  looker: 'THE LOOKER',
+  blinky: txt('BLINKY THE PHISH BOT'),
+  pinky: txt('PINKY THE SNOOPER'),
+  inky: txt('INKY THE TOXIC TROLL'),
+  clyde: txt('CLYDE THE AD-TRACKER'),
+  looker: txt('THE LOOKER'),
 }
 const SHOUTS: Record<ActorRef, string[]> = {
   blinky: [
-    'TOLD YOU — MY LINK WAS THE REAL ONE!',
-    'PASSWORDS TASTE BETTER WHEN THEY ARE SHARED!',
-    'TOO SLOW! THE PHISH IS ALREADY IN!',
-    'CLICKY CLICKY — WHOOPS, YOU BITED!',
+    txt('TOLD YOU — MY LINK WAS THE REAL ONE!'),
+    txt('PASSWORDS TASTE BETTER WHEN THEY ARE SHARED!'),
+    txt('TOO SLOW! THE PHISH IS ALREADY IN!'),
+    txt('CLICKY CLICKY — WHOOPS, YOU BITED!'),
   ],
   pinky: [
-    'I KNEW WHERE YOU WOULD RUN!',
-    'SNOOPING IS MY DAY JOB!',
-    'YOUR FOOTPRINT? DELICIOUS!',
-    'I READ THAT FROM YOUR TAG, BY THE WAY!',
+    txt('I KNEW WHERE YOU WOULD RUN!'),
+    txt('SNOOPING IS MY DAY JOB!'),
+    txt('YOUR FOOTPRINT? DELICIOUS!'),
+    txt('I READ THAT FROM YOUR TAG, BY THE WAY!'),
   ],
   inky: [
-    'THE CHAT REMEMBERS EVERYTHING!',
-    'YOU WILL NEVER WIN AGAIN!',
-    'BLOCK ME? TRY IT!',
-    'EVERYONE IN THE LOBBY SAWS THAT!',
+    txt('THE CHAT REMEMBERS EVERYTHING!'),
+    txt('YOU WILL NEVER WIN AGAIN!'),
+    txt('BLOCK ME? TRY IT!'),
+    txt('EVERYONE IN THE LOBBY SAWS THAT!'),
   ],
   clyde: [
-    'MY COOKIES NEVER LIE!',
-    'THAT GIFT HAD A LITTLE EXTRA INSIDE!',
-    'YOU ARE FULLY MAPPED. LOLL!',
-    'CRUMB BY CRUMB, YOU ARE MINE!',
+    txt('MY COOKIES NEVER LIE!'),
+    txt('THAT GIFT HAD A LITTLE EXTRA INSIDE!'),
+    txt('YOU ARE FULLY MAPPED. LOLL!'),
+    txt('CRUMB BY CRUMB, YOU ARE MINE!'),
   ],
   looker: [
-    'I CAN READ YOUR SCREEN FROM HERE!',
-    'NO PRIVACY FILTER? NO PROBLEM!',
-    'YOUR LOCATION IS PINNED, BY THE WAY!',
-    'KEEP TYPING — I AM WATCHING!',
+    txt('I CAN READ YOUR SCREEN FROM HERE!'),
+    txt('NO PRIVACY FILTER? NO PROBLEM!'),
+    txt('YOUR LOCATION IS PINNED, BY THE WAY!'),
+    txt('KEEP TYPING — I AM WATCHING!'),
   ],
 }
 const CAT_ACTOR: Record<ScnCat, ActorRef> = {
@@ -175,6 +186,8 @@ export interface GameState {
   pii: Uint8Array
   piiLabels: string[]
   gateCd: Float32Array
+  /** cell the player stood on last frame, so step-on tiles fire on arrival only */
+  nodeCell: number
   doorsUsed: { T: boolean; F: boolean }
   scn: {
     active: boolean
@@ -186,9 +199,13 @@ export interface GameState {
     ch: Challenge | null
     data: { risk: string; goal: string } | null
     result: { verdict: 'win' | 'fail'; effects: string[] } | null
+    /** which awareness question this catch asked, so we can score it */
+    qid: string | null
   }
   scnCooldown: Record<ScnCat, number>
   scnCount: number
+  /** teaching memory: asked/failed counts per question, seeded from the save */
+  qprog: QuestionProgress
   credits: number
   weapon: string | null
   gear: string | null
@@ -196,10 +213,14 @@ export interface GameState {
   shopOpen: boolean
   shopStock: string[]
   merchantNear: boolean
+  /** a duel can be started this frame (weapon/gear in hand + threat in reach) */
+  fightReady: boolean
   fightCd: number
   wifiWarned: boolean
   powerWarned: boolean
   left: number
+  /** score needed per rank in this level (derived from the maze's payout) */
+  rankStep: number
   score: number
   lives: number
   level: number
@@ -221,6 +242,8 @@ export interface GameState {
   reportCd: number
   blinkyBoostT: number
   powerDenyCd: number
+  /** throttles the 'still recharging' nag on gates */
+  gateDenyCd: number
   copyCd: number
   onCookie: boolean
   exposed: boolean
@@ -405,6 +428,11 @@ export function createGame(lvlIdx: number): GameState {
   def.pii.forEach(([c, r]) => (pii[r * GW + c] = 1))
   let left = def.pii.length
   for (let i = 0; i < n; i++) if (b.pellets[i]) left++
+  // Ranks are paced off the score this maze can physically pay out, so rank 5 —
+  // the permanent Data Magnet perk — is a reward for clearing a level well and
+  // not a wall no level can reach (it used to be a flat 6000, i.e. unreachable
+  // in the small mazes, which made the magnet look like a broken feature).
+  const rankStep = Math.max(450, Math.round((left * 10 + 1400) / 6 / 50) * 50)
 
   const s: GameState = {
     lvlIdx,
@@ -420,6 +448,7 @@ export function createGame(lvlIdx: number): GameState {
     pii,
     piiLabels: b.piiLabels,
     gateCd: new Float32Array(n),
+    nodeCell: -1,
     doorsUsed: { T: false, F: false },
     scn: {
       active: false,
@@ -431,7 +460,9 @@ export function createGame(lvlIdx: number): GameState {
       ch: null,
       data: null,
       result: null,
+      qid: null,
     },
+    qprog: newQuestionProgress(),
     scnCooldown: { phish: 0, privacy: 0, biometric: 0, network: 0, bully: 0, auth: 0 },
     scnCount: 0,
     credits: 10,
@@ -450,10 +481,12 @@ export function createGame(lvlIdx: number): GameState {
     shopOpen: false,
     shopStock: [],
     merchantNear: false,
+    fightReady: false,
     fightCd: 0,
     wifiWarned: false,
     powerWarned: false,
     left,
+    rankStep,
     score: 0,
     lives: 3,
     level: 1,
@@ -475,6 +508,7 @@ export function createGame(lvlIdx: number): GameState {
     reportCd: 0,
     blinkyBoostT: 0,
     powerDenyCd: 0,
+    gateDenyCd: 0,
     copyCd: 0,
     onCookie: false,
     exposed: false,
@@ -489,7 +523,7 @@ export function createGame(lvlIdx: number): GameState {
       desired: { x: 0, y: 0 },
       chompT: 0,
       bubT: 6,
-      bubText: 'PROTECT THE RED DATA!',
+      bubText: txt('PROTECT THE RED DATA!'),
     },
     ghosts: def.spawns.map(([kind, c, r]) => ({
       kind,
@@ -640,33 +674,54 @@ function trySpawnGift(s: GameState, source: GhostKind): boolean {
   return false
 }
 
+/** how long the player gets to spot the tracker in the bait & switch puzzle.
+ * The HUD toast quotes this number, so keep the copy in App.tsx in step. */
+export const BAIT_SECONDS = 6
+
 function triggerBait(s: GameState) {
   s.bait.active = true
-  s.bait.t = 6
+  s.bait.t = BAIT_SECONDS
   s.player.dir = { x: 0, y: 0 }
   s.baitBlock.set(s.exposed && s.vpnT <= 0 ? s.walls : s.gwalls)
   const pc = cellC(s.player.px)
   const pr = cellR(s.player.py)
   for (const d of DIRS) s.baitBlock[(pr + d.y) * GW + (pc + d.x)] = 1
-  say(s.player, 'WHOOPS — DOOR SHUT!', 4)
+  say(s.player, txt('WHOOPS — DOOR SHUT!'), 4)
   ev(s, 'bait')
   s.shake = 6
   s.flash = 0.5
   s.flashColor = 'red'
 }
 
-function triggerChallenge(s: GameState, cat: ScnCat, context: 'icon' | 'catch' | 'duel', actorOverride?: ActorRef) {
-  if (s.scn.active || s.phase !== 'play' || s.scnCount >= 4 || s.time < 12) return
-  if (s.scnCooldown[cat] > 0) return
+/**
+ * Open a challenge. Returns true only if one actually opened — callers whose
+ * trigger MUST be answered (a ghost catch) use that to apply a fallback, so a
+ * skipped challenge can never leave the player standing inside a ghost.
+ *
+ * A catch is the core teaching moment and a duel is something the player chose
+ * (and paid a weapon for), so both ignore the per-category cooldown and the
+ * per-level puzzle budget — those only ration the *optional* puzzles that idle
+ * tiles hand out. Rationing duels made bought weapons look broken: the button
+ * was alive but every fight silently refused. The world clock is frozen while a
+ * challenge is open, so a late-level trigger cannot eat the remaining time.
+ */
+function triggerChallenge(s: GameState, cat: ScnCat, context: 'icon' | 'catch' | 'duel', actorOverride?: ActorRef): boolean {
+  if (s.scn.active || s.phase !== 'play') return false
+  if (context === 'icon' && (s.scnCount >= 4 || s.time < 12)) return false
+  if (context === 'icon' && s.scnCooldown[cat] > 0) return false
   const actor = actorOverride ?? CAT_ACTOR[cat]
   const shouts = SHOUTS[actor]
-  // CATCHES get an awareness QUESTION to answer; other triggers get hands-on puzzles
+  // CATCHES get an awareness QUESTION about THAT threat; other triggers get hands-on puzzles
   let ch: Challenge
   let data: { risk: string; goal: string }
+  let qid: string | null = null
   if (context === 'catch') {
-    const q = buildQuestion()
+    // Classroom Mode: a teacher's pack replaces or joins the bank
+    const q = buildQuestion(cat, s.qprog, classroomPool())
     ch = q.ch
     data = { risk: q.topic, goal: q.why }
+    qid = q.id
+    markQuestionAsked(s.qprog, q.id)
   } else {
     ch = buildChallenge(cat)
     const sc = pickScenario(cat)
@@ -686,15 +741,21 @@ function triggerChallenge(s: GameState, cat: ScnCat, context: 'icon' | 'catch' |
     ch,
     data,
     result: null,
+    qid,
   }
   s.scnCooldown[cat] = 30
-  s.scnCount++
+  // the budget only caps the *free* tile puzzles — a duel the player paid a
+  // weapon for, or a lesson a catch demanded, must never consume the ration
+  if (context === 'icon') s.scnCount++
   ev(s, 'scnStart', s.scn.data ? s.scn.data.risk : '')
+  return true
 }
 
 function endChallenge(s: GameState, success: boolean) {
   const scn = s.scn
   const effects: string[] = []
+  // remember it: a miss brings this question back sooner, a hit backs it off
+  if (scn.qid) markQuestionResult(s.qprog, scn.qid, success)
   if (success) {
     // correct answer: the malicious actor dies
     let killed = false
@@ -702,7 +763,7 @@ function endChallenge(s: GameState, success: boolean) {
       if (!s.looker.dead) {
         s.looker.dead = true
         burst(s, s.looker.px, s.looker.py, '#5a6bd8', 26, 160)
-        float(s, s.looker.px, s.looker.py - 14, 'QUARANTINED!', '#3dff8a')
+        float(s, s.looker.px, s.looker.py - 14, txt('QUARANTINED!'), '#3dff8a')
         killed = true
       }
     } else {
@@ -711,7 +772,7 @@ function endChallenge(s: GameState, success: boolean) {
         g.dead = true
         burst(s, g.px, g.py, GHOST_INFO[scn.actor as GhostKind].color, 30, 180)
         burst(s, g.px, g.py, '#ffffff', 12, 120)
-        float(s, g.px, g.py - 14, 'QUARANTINED!', '#3dff8a')
+        float(s, g.px, g.py - 14, txt('QUARANTINED!'), '#3dff8a')
         killed = true
       }
     }
@@ -721,45 +782,60 @@ function endChallenge(s: GameState, success: boolean) {
     s.bandwidth = Math.min(100, s.bandwidth + 20)
     s.shields = Math.min(4, s.shields + 1)
     s.invulnT = Math.max(s.invulnT, 1.5)
-    effects.push('+250 XP', '+5 credits', 'Exposure -10', '+1 shield stored')
+    effects.push(txt('+250 XP'), txt('+5 credits'), txt('Exposure -10'), txt('+1 shield stored'))
     if (killed) effects.push(`${scn.actorName} quarantined!`)
   } else {
+    // THE RULE OF THE RUN: three hearts, and every wrong answer takes one. No
+    // purchase, shield or rank perk may veto that — what you own only decides
+    // whether the DATA LEAK is contained on top of losing the heart.
+    const leak = scn.context === 'duel' ? 10 : 20
+    s.lives--
+    effects.push(txt('Heart lost'))
+    if (s.lives === 1) ev(s, 'lastHeart')
+    const who = s.ghosts.find((x) => x.kind === scn.actor)
+    if (s.gear === 'armor') {
+      s.gear = null
+      ev(s, 'armorBreak')
+      effects.push(txt('Armor shattered — the leak was contained'))
+    } else if (s.shields > 0) {
+      s.shields--
+      burst(s, s.player.px, s.player.py, '#35e0ff', 16, 130)
+      ev(s, 'shieldBreak', scn.actorName)
+      effects.push(txt('A stored shield contained the leak'))
+    } else if (s.level >= 2 && s.shieldCharge) {
+      s.shieldCharge = false
+      burst(s, s.player.px, s.player.py, '#35e0ff', 22, 150)
+      ev(s, 'dsShield', scn.actorName)
+      effects.push(txt('DATA SHIELD contained the leak'))
+    } else {
+      s.exposure = Math.min(100, s.exposure + leak)
+      effects.push(leak === 10 ? txt('Exposure +10') : txt('Exposure +20'))
+    }
+    if (s.lives <= 0 || s.exposure >= 100) {
+      if (s.exposure >= 100) s.breach.push(txt('Critical breach: 100% exposure'))
+      s.breach.push(`Challenge failed: ${scn.data ? scn.data.risk : ''}`)
+      scn.result = { verdict: 'fail', effects }
+      ev(s, 'scnEnd', 'fail')
+      gameOver(s, s.exposure >= 100 ? 'critical' : 'lives')
+      return
+    }
     if (scn.context === 'catch') {
-      if (s.gear === 'armor') {
-        s.gear = null
-        ev(s, 'armorBreak')
-        effects.push('Armor shattered — heart saved!')
-      } else {
-        s.exposure = Math.min(100, s.exposure + 20)
-        s.lives--
-        effects.push('Exposure +20', 'Heart lost')
-        if (s.lives <= 0 || s.exposure >= 100) {
-          if (s.exposure >= 100) s.breach.push('Critical breach: 100% exposure')
-          s.breach.push(`Challenge failed: ${scn.data ? scn.data.risk : ''}`)
-          scn.result = { verdict: 'fail', effects }
-          ev(s, 'scnEnd', 'fail')
-          gameOver(s, s.exposure >= 100 ? 'critical' : 'lives')
-          return
-        }
-        const p = s.player
-        p.px = (s.def.player[0] + 0.5) * CS
-        p.py = (s.def.player[1] + 0.5) * CS
-        p.dir = { x: 0, y: 0 }
-        p.face = { x: 0, y: -1 }
-        s.invulnT = 2.5
-        for (const g2 of s.ghosts) if (!g2.dead) resetGhost(s, g2, 1.6)
-      }
+      // back to the safe cell for a breath, and the threats lose your trail
+      const pl = s.player
+      pl.px = (s.def.player[0] + 0.5) * CS
+      pl.py = (s.def.player[1] + 0.5) * CS
+      pl.dir = { x: 0, y: 0 }
+      pl.face = { x: 0, y: -1 }
+      s.invulnT = 2.5
+      for (const g2 of s.ghosts) if (!g2.dead) resetGhost(s, g2, 1.6)
     } else if (scn.context === 'duel') {
       if (s.weapon !== 'spell') s.muteT = 0
-      const g = s.ghosts.find((x) => x.kind === scn.actor)
-      if (g && !g.dead) resetGhost(s, g, 2.5)
-      s.exposure = Math.min(100, s.exposure + 10)
-      effects.push('Exposure +10', 'Threat retreated')
-      if (s.weapon !== 'spell') effects.push('2FA stance broken')
+      if (who && !who.dead) resetGhost(s, who, 2.5)
+      effects.push(txt('Threat retreated'))
+      if (s.weapon !== 'spell') effects.push(txt('2FA stance broken'))
     } else {
-      s.exposure = Math.min(100, s.exposure + 20)
       s.slowT = 2.5
-      effects.push('Exposure +20', 'Slowed down by the leak')
+      effects.push(txt('Slowed down by the leak'))
     }
     s.flash = 0.8
     s.flashColor = 'red'
@@ -770,17 +846,21 @@ function endChallenge(s: GameState, success: boolean) {
   ev(s, 'scnEnd', success ? 'win' : 'fail')
 }
 
-export function doFight(s: GameState) {
-  if (s.phase !== 'play' || s.scn.active || s.shopOpen) return
-  if (s.fightCd > 0) return
-  let range = 0
-  if (s.weapon && WEAPON_RANGE[s.weapon]) range = WEAPON_RANGE[s.weapon]
-  else if (s.muteT > 0) range = 34
-  else {
-    ev(s, 'deny', 'No weapon! Buy gear from the Merchant (B) or arm a 2FA checkpoint')
-    s.fightCd = 0.8
-    return
-  }
+/**
+ * The vacuum field: armed for 12s by the Sandbox Magnet tile, or permanent from
+ * rank 5. Both must do the same two jobs — eat the dots around you and pull in a
+ * suspicious gift box so you never have to touch it.
+ */
+export const magnetOn = (s: GameState): boolean => s.magnetT > 0 || s.level >= 5
+
+/** reach of the equipped weapon in px, or 0 when the player cannot duel at all */
+export const fightReach = (s: GameState): number =>
+  s.weapon && WEAPON_RANGE[s.weapon] ? WEAPON_RANGE[s.weapon] : s.muteT > 0 ? 34 : 0
+
+/** the nearest threat the player could actually start a duel with right now */
+export function fightTarget(s: GameState): Ghost | null {
+  const range = fightReach(s)
+  if (!range) return null
   let best: Ghost | null = null
   let bd = range
   for (const g of s.ghosts) {
@@ -791,14 +871,37 @@ export function doFight(s: GameState) {
       best = g
     }
   }
+  return best
+}
+
+/** can a swing land this instant? drives the FIGHT prompt in the HUD */
+export const fightReady = (s: GameState): boolean =>
+  s.phase === 'play' && !s.scn.active && !s.shopOpen && s.fightCd <= 0 && fightTarget(s) !== null
+
+export function doFight(s: GameState) {
+  if (s.phase !== 'play' || s.scn.active || s.shopOpen) return
+  if (s.fightCd > 0) return
+  if (!fightReach(s)) {
+    ev(s, 'deny', txt('No weapon! Buy gear from the Merchant (B) or arm a 2FA checkpoint'))
+    s.fightCd = 0.8
+    return
+  }
+  const best = fightTarget(s)
   if (!best) {
-    ev(s, 'deny', 'No threat in range!')
+    ev(s, 'deny', txt('No threat in range!'))
     s.fightCd = 0.8
     return
   }
   s.fightCd = 1
-  ev(s, 'fight', GHOST_INFO[best.kind].name)
-  triggerChallenge(s, CAT_BY_KIND[best.kind], 'duel', best.kind)
+  const name = GHOST_INFO[best.kind].name
+  if (!triggerChallenge(s, CAT_BY_KIND[best.kind], 'duel', best.kind)) {
+    // the swing genuinely cannot land right now — say so instead of playing the
+    // challenge sting for a duel that never opened
+    s.fightCd = 0.5
+    ev(s, 'deny', txt('No opening for a duel right now — strike again in a moment!'))
+    return
+  }
+  ev(s, 'fight', name)
 }
 
 export function openShop(s: GameState) {
@@ -808,7 +911,7 @@ export function openShop(s: GameState) {
     return
   }
   if (Math.hypot(s.merchant.px - s.player.px, s.merchant.py - s.player.py) > 72) {
-    ev(s, 'deny', 'Too far from the Merchant!')
+    ev(s, 'deny', txt('Too far from the Merchant!'))
     return
   }
   s.shopOpen = true
@@ -831,7 +934,12 @@ export function buyItem(s: GameState, idx: number) {
   const it = itemById(id)
   if (!it) return
   if (s.credits < it.price) {
-    ev(s, 'deny', 'Not enough credits! Earn them securing data and winning challenges')
+    ev(s, 'deny', txt('Not enough credits! Earn them securing data and winning challenges'))
+    return
+  }
+  if (s.weapon === it.id || s.gear === it.id) {
+    // never eat credits for something already armed
+    ev(s, 'deny', `${it.name} ${txt('is already equipped')}`)
     return
   }
   s.credits -= it.price
@@ -866,6 +974,7 @@ export function dismissScenario(s: GameState) {
   s.scn.data = null
   s.scn.result = null
   s.scn.shout = ''
+  s.scn.qid = null
 }
 
 export function resolveBait(s: GameState, success: boolean) {
@@ -875,13 +984,13 @@ export function resolveBait(s: GameState, success: boolean) {
     s.score += 500
     s.credits += 5
     ev(s, 'baitWin')
-    float(s, s.player.px, s.player.py - 14, '+500 TRACKER SPOTTED!', '#3dff8a')
+    float(s, s.player.px, s.player.py - 14, txt('+500 TRACKER SPOTTED!'), '#3dff8a')
     burst(s, s.player.px, s.player.py, '#3dff8a', 22, 160)
-    say(s.player, 'SECURED! +500', 4)
+    say(s.player, txt('SECURED! +500'), 4)
   } else {
     s.exposure = Math.min(100, s.exposure + 10)
     s.blinkyBoostT = 2.5
-    s.breach.push('Bait shortcut: hidden tracker slipped in (3s check failed)')
+    s.breach.push(txt('Bait shortcut: hidden tracker slipped in (3s check failed)'))
     ev(s, 'baitFail')
     s.flash = 0.8
     s.flashColor = 'red'
@@ -900,6 +1009,10 @@ function playerOnCenter(s: GameState, c: number, r: number) {
       s.bubbleT = 5
       ev(s, 'gate')
       burst(s, x, y, '#35e0ff', 14, 90)
+    } else if (s.gateDenyCd <= 0) {
+      // crossing a gate that is still refilling must say so, not look broken
+      s.gateDenyCd = 1.8
+      float(s, x, y - 10, `${txt('GATE RECHARGING')} ${Math.ceil(s.gateCd[i])}s`, '#8a93a6')
     }
   } else if (k === 'doorT') {
     if (!s.doorsUsed.T) {
@@ -907,7 +1020,7 @@ function playerOnCenter(s: GameState, c: number, r: number) {
       s.boostT = 3
       s.score += 100
       ev(s, 'doorT')
-      float(s, x, y - 10, '+100 VERIFIED', '#3dff8a')
+      float(s, x, y - 10, txt('+100 VERIFIED'), '#3dff8a')
     }
   } else if (k === 'doorF') {
     if (!s.doorsUsed.F) {
@@ -929,13 +1042,13 @@ function playerOnCenter(s: GameState, c: number, r: number) {
         s.copyCd = 2.5
         s.exposure = Math.min(100, s.exposure + 8)
         s.looker.copyT = 1.6
-        say(s.looker, 'SCREEN COPY!', 4)
-        s.breach.push('Shoulder-surfed: a looker copied your key tile')
+        say(s.looker, txt('SCREEN COPY!'), 4)
+        s.breach.push(txt('Shoulder-surfed: a looker copied your key tile'))
         ev(s, 'copied')
         s.flash = 0.7
         s.flashColor = 'red'
         s.shake = 5
-        say(s.player, 'OUTSIDE THE LIGHT, PLEASE!', 4.5)
+        say(s.player, txt('OUTSIDE THE LIGHT, PLEASE!'), 4.5)
       }
       return // tile is NOT collected
     }
@@ -944,32 +1057,40 @@ function playerOnCenter(s: GameState, c: number, r: number) {
     s.ent[part] = true
     s.score += 100
     ev(s, 'ent', part)
-    float(s, x, y - 10, part === 'up' ? 'A +100' : part === 'num' ? '7 +100' : '# +100', '#ffd23f')
+    float(s, x, y - 10, part === 'up' ? txt('A +100') : part === 'num' ? '7 +100' : '# +100', '#ffd23f')
     const full = s.ent.up && s.ent.num && s.ent.spec
     if (full) {
       ev(s, 'keyFull')
-      say(s.player, 'MASTER KEY BUILT!', 5)
+      say(s.player, txt('MASTER KEY BUILT!'), 5)
       burst(s, x, y, '#3dff8a', 20, 140)
     }
   } else if (k === 'magnet') {
     s.kinds[i] = ''
     s.magnetT = 12
     s.score += 50
+    // Gifts only dropped on a 30s+ timer, so most magnet pickups found an empty
+    // board and did nothing visible. Arm a target on the spot when there is none.
+    if (!s.gift) {
+      if (trySpawnGift(s, 'clyde')) {
+        s.giftT = 45
+        ev(s, 'gift')
+      } else s.giftT = Math.min(s.giftT, 4)
+    }
     ev(s, 'magnet')
-    float(s, x, y - 10, 'MAGNET 12s', '#ff8a3d')
-    say(s.player, 'DRAG THE GIFT TO THE VAULT!', 4.5)
+    float(s, x, y - 10, txt('MAGNET 12s'), '#ff8a3d')
+    say(s.player, txt('DRAG THE GIFT TO THE VAULT!'), 4.5)
   } else if (k === 'filter') {
     s.kinds[i] = ''
     s.filterT = 10
     s.score += 50
     ev(s, 'filter')
-    float(s, x, y - 10, 'FILTER 10s', '#35e0ff')
+    float(s, x, y - 10, txt('FILTER 10s'), '#35e0ff')
   } else if (k === 'vpn') {
     s.kinds[i] = ''
     s.vpnT = 10
     s.score += 50
     ev(s, 'vpn')
-    float(s, x, y - 10, 'VPN 10s', '#3dff8a')
+    float(s, x, y - 10, txt('VPN 10s'), '#3dff8a')
   } else if (k === 'bait') {
     if (!s.bait.used) {
       s.bait.used = true
@@ -1041,6 +1162,17 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
   s.fightCd = Math.max(0, s.fightCd - dt)
   s.blinkyBoostT = Math.max(0, s.blinkyBoostT - dt)
   s.powerDenyCd = Math.max(0, s.powerDenyCd - dt)
+  s.gateDenyCd = Math.max(0, s.gateDenyCd - dt)
+  // the ration on OPTIONAL tile-triggered puzzles expires per threat category (it
+  // used to be set to 30 and never counted down, which silently killed later
+  // challenges); ghost catches ignore it entirely
+  for (const k of CAT_KEYS) s.scnCooldown[k] = Math.max(0, s.scnCooldown[k] - dt)
+  // per-cell recharge timers for the incognito gates and the 2FA power nodes.
+  // They used to be written (8s / 3s) and never counted down, so EVERY gate and
+  // power node fired exactly once per level and then stayed dimmed forever —
+  // which also made the red PII tiles un-secureable, since securing one needs a
+  // privacy bubble and the gates were the only renewable source of those.
+  for (let gi = 0; gi < s.gateCd.length; gi++) if (s.gateCd[gi] > 0) s.gateCd[gi] = Math.max(0, s.gateCd[gi] - dt)
   s.copyCd = Math.max(0, s.copyCd - dt)
   s.lvlT = Math.max(0, s.lvlT - dt)
   s.player.bubT = Math.max(0, s.player.bubT - dt)
@@ -1140,11 +1272,12 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
   const M = s.merchant
   M.bubT = Math.max(0, M.bubT - dt)
   s.merchantNear = Math.hypot(M.px - s.player.px, M.py - s.player.py) < 56
+  s.fightReady = fightReady(s)
   M.sayT -= dt
   if (M.sayT <= 0) {
     M.sayT = 9
     if (distCells(M.px, M.py, s.player.px, s.player.py) <= 6) {
-      M.bubText = 'NEED GEAR? PRESS B!'
+      M.bubText = txt('NEED GEAR? PRESS B!')
       M.bubT = 5
     }
   }
@@ -1187,6 +1320,9 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
     const pc = cellC(p.px)
     const pr = cellR(p.py)
     const i = pr * GW + pc
+    // arrival, not occupancy: a tile you park on must not keep paying out
+    const arrived = s.nodeCell !== i
+    s.nodeCell = i
     const px = (pc + 0.5) * CS
     const py = (pr + 0.5) * CS
     if (s.pellets[i]) {
@@ -1199,7 +1335,7 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
       burst(s, px, py, '#ffd23f', 3, 60)
     }
     // Data Magnet: vacuum up pellets in the surrounding cells
-    if (s.level >= 5) {
+    if (magnetOn(s)) {
       for (const [dxx, dyy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const vc = pc + dxx
         const vr = pr + dyy
@@ -1224,7 +1360,7 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
       s.score += 50
       s.credits += 2
       ev(s, 'piiSecure', label)
-      float(s, px, py - 10, 'SECURED +50', '#3dff8a')
+      float(s, px, py - 10, txt('SECURED +50'), '#3dff8a')
       burst(s, px, py, '#3dff8a', 12, 100)
     } else {
         s.exposure = Math.min(100, s.exposure + 25)
@@ -1238,20 +1374,29 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
       }
     }
     if (s.kinds[i] === 'power') {
+      // a step-on tile, not a pedestal: it grants when you ARRIVE, and then needs
+      // 3s to refill — so camping it can neither farm points nor pin the stance open
       const parts = (s.ent.up ? 1 : 0) + (s.ent.num ? 1 : 0) + (s.ent.spec ? 1 : 0)
-      if (s.gateCd[i] <= 0) {
-        if (parts === 0) {
+      if (arrived) {
+        if (s.gateCd[i] > 0) {
+          if (s.powerDenyCd <= 0) {
+            s.powerDenyCd = 2
+            float(s, px, py - 10, `${txt('NODE RECHARGING')} ${Math.ceil(s.gateCd[i])}s`, '#8a93a6')
+          }
+        } else if (parts === 0) {
           if (s.powerDenyCd <= 0) {
             s.powerDenyCd = 2.4
-            ev(s, 'deny', 'Assemble the key: A + 7 + # tiles!')
-            say(s.player, 'FIND THE 2FA KEY TILES!', 4.5)
+            ev(s, 'deny', txt('Assemble the key: A + 7 + # tiles!'))
+            say(s.player, txt('FIND THE 2FA KEY TILES!'), 4.5)
             burst(s, px, py, '#8a93a6', 6, 60)
           }
-      } else {
-        s.muteT = parts === 3 ? 14 : 7
-        s.gateCd[i] = 3
-        s.score += 25
-        ev(s, 'power', parts === 3 ? 'full' : 'weak')
+        } else {
+          // the award is for raising a stance you did not already have
+          const wasArmed = s.muteT > 0
+          s.muteT = parts === 3 ? 14 : 7
+          s.gateCd[i] = 3
+          if (!wasArmed) s.score += 25
+          ev(s, 'power', parts === 3 ? 'full' : 'weak')
           burst(s, px, py, parts === 3 ? '#3dff8a' : '#ffd23f', 18, 120)
           if (!s.powerWarned) {
             s.powerWarned = true
@@ -1347,16 +1492,23 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
         s.gift = null
         s.giftT = 25
         ev(s, 'quarantine')
-        say(s.player, 'QUARANTINED! +150', 4)
+        say(s.player, txt('QUARANTINED! +150'), 4)
         burst(s, (vc[0] + 0.5) * CS, (vc[1] + 0.5) * CS, '#35e0ff', 24, 150)
         s.shake = 4
       }
     } else {
-      const d = Math.hypot(g.x - p.px, g.y - p.py)
-      if (s.magnetT > 0 && d < 26) {
+      let d = Math.hypot(g.x - p.px, g.y - p.py)
+      if (magnetOn(s) && d < 2.6 * CS) {
+        // visible vacuum: the box slides into the field rather than teleporting
+        const k = Math.min(1, 6.5 * dt)
+        g.x += (p.px - g.x) * k
+        g.y += (p.py - g.y) * k
+        d = Math.hypot(g.x - p.px, g.y - p.py)
+      }
+      if (magnetOn(s) && d < 22) {
         g.attached = true
         ev(s, 'magnetGrab')
-        say(s.player, 'DRAG IT TO THE VAULT!', 4.5)
+        say(s.player, txt('DRAG IT TO THE VAULT!'), 4.5)
         burst(s, g.x, g.y, '#ff8a3d', 12, 100)
       } else if (d < 15 && !s.bait.active) {
         s.gift = null
@@ -1364,7 +1516,7 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
         s.exposure = Math.min(100, s.exposure + 15)
         s.slowT = 2
         s.blinkyBoostT = 2
-        s.breach.push('Opened an unverified gift ("free skin") — malware ran')
+        s.breach.push(txt('Opened an unverified gift ("free skin") — malware ran'))
         ev(s, 'malware')
         s.flash = 1
         s.flashColor = 'red'
@@ -1383,8 +1535,8 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
           s.giftT = 45
           const clyde = s.ghosts.find((g2) => g2.kind === 'clyde')
           if (clyde && distCells(clyde.px, clyde.py, s.player.px, s.player.py) <= 4.5) {
-            clyde.bubText = 'FREE SKIN!'
-            clyde.bubTip = 'Unverified downloads hide malware — grab the Sandbox Magnet'
+            clyde.bubText = txt('FREE SKIN!')
+            clyde.bubTip = txt('Unverified downloads hide malware — grab the Sandbox Magnet')
             clyde.bubT = 6
           }
           ev(s, 'gift')
@@ -1449,48 +1601,40 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
     if (Math.hypot(g.px - p.px, g.py - p.py) < 15) {
       const name = GHOST_INFO[g.kind].name
       if (s.invulnT > 0) continue
+      // A 2FA stance turns the hit into a duel; otherwise the ghost demands a
+      // question. Owning armour, stored shields or the rank-2 data shield never
+      // skips the lesson — those decide the PRICE of losing it (see endChallenge),
+      // which is what made bought gear look dead: the win reward of +1 shield used
+      // to swallow every catch before the challenge (and the armour) was reached.
       if (s.muteT > 0) {
-        // 2FA armed: this hit is a DUEL — the challenge decides who dies
         ev(s, 'fight', name)
-        triggerChallenge(s, CAT_BY_KIND[g.kind], 'duel', g.kind)
+        if (!triggerChallenge(s, CAT_BY_KIND[g.kind], 'duel', g.kind)) s.invulnT = Math.max(s.invulnT, 1.2)
         return
-      } else if (s.shields > 0) {
-        s.shields--
-        ev(s, 'shieldBreak', name)
-        burst(s, p.px, p.py, '#35e0ff', 16, 130)
-        s.flash = 0.6
-        s.flashColor = 'blue'
-        s.shake = 5
-        resetGhost(s, g, 2)
-      } else if (s.level >= 2 && s.shieldCharge) {
-        s.shieldCharge = false
-        ev(s, 'dsShield', name)
-        burst(s, p.px, p.py, '#35e0ff', 22, 150)
-        s.flash = 0.7
-        s.flashColor = 'blue'
-        s.shake = 6
-        p.px = (s.def.player[0] + 0.5) * CS
-        p.py = (s.def.player[1] + 0.5) * CS
-        p.dir = { x: 0, y: 0 }
-        p.face = { x: 0, y: -1 }
-        s.invulnT = 2.5
-        for (const g2 of s.ghosts) resetGhost(s, g2, 1.6)
-        say(p, 'DATA SHIELD SAVED YOU!', 4)
-      } else {
-        // plain catch: the challenger gets one fair shot at a challenge
+      }
+      {
+        // plain catch: one fair shot at a question — never a silent no-op
         s.breach.push(`Caught by ${name}`)
         ev(s, 'caught', name)
         s.flash = 0.9
         s.flashColor = 'red'
         s.shake = 8
-        triggerChallenge(s, CAT_BY_KIND[g.kind], 'catch', g.kind)
+        if (!triggerChallenge(s, CAT_BY_KIND[g.kind], 'catch', g.kind)) {
+          // no question could open (e.g. another one is already up): pay for the
+          // slip and back off, otherwise this collision re-fires every frame
+          s.exposure = Math.min(100, s.exposure + 10)
+          s.invulnT = 2.5
+          resetGhost(s, g, 2)
+          if (s.exposure >= 100) gameOver(s, 'critical')
+        }
         return
       }
     }
   }
 
   // ---- rank up ----
-  if (s.level < 5 && s.score >= s.level * 1500) {
+  // a single frame can earn more than one rank (the level-clear bonus lands at
+  // once), so climb as far as the score entitles the player instead of one step
+  while (s.level < 5 && s.score >= s.rankStep * s.level) {
     s.level++
     if (s.level === 2) s.shieldCharge = true
     s.lvlT = 3.2
@@ -1523,15 +1667,15 @@ export function updateGame(s: GameState, input: InputState, dt: number) {
 export function doPrivacyShield(s: GameState) {
   if (s.phase !== 'play') return
   if (s.bait.active) {
-    ev(s, 'deny', 'The door is shut — finish the check first!')
+    ev(s, 'deny', txt('The door is shut — finish the check first!'))
     return
   }
   if (s.bubbleT > 0) {
-    ev(s, 'deny', 'Privacy shield already active')
+    ev(s, 'deny', txt('Privacy shield already active'))
     return
   }
   if (s.bandwidth < 15) {
-    ev(s, 'deny', 'Not enough bandwidth! Eat safe dots')
+    ev(s, 'deny', txt('Not enough bandwidth! Eat safe dots'))
     return
   }
   s.bandwidth -= 15
@@ -1543,24 +1687,24 @@ export function doPrivacyShield(s: GameState) {
 export function doReportBlock(s: GameState) {
   if (s.phase !== 'play') return
   if (s.bait.active) {
-    ev(s, 'deny', 'The door is shut — finish the check first!')
+    ev(s, 'deny', txt('The door is shut — finish the check first!'))
     return
   }
   if (s.reportCd > 0) {
-    ev(s, 'deny', 'Report & Block is on cooldown')
+    ev(s, 'deny', txt('Report & Block is on cooldown'))
     return
   }
   const inky = s.ghosts.find((g) => g.kind === 'inky')
   if (!inky || inky.dead) {
-    ev(s, 'deny', 'The troll is already quarantined')
+    ev(s, 'deny', txt('The troll is already quarantined'))
     return
   }
   if (inky.emergeT > 0 || inky.blockedT > 0) {
-    ev(s, 'deny', 'The troll is out of reach')
+    ev(s, 'deny', txt('The troll is out of reach'))
     return
   }
   if (distCells(inky.px, inky.py, s.player.px, s.player.py) > 6.5) {
-    ev(s, 'deny', 'Troll too far — get closer first')
+    ev(s, 'deny', txt('Troll too far — get closer first'))
     return
   }
   const [zx1, zy1] = s.def.reportZone
@@ -1574,6 +1718,6 @@ export function doReportBlock(s: GameState) {
   ev(s, 'report')
   s.shake = 5
   burst(s, inky.px, inky.py, '#35e0ff', 20, 130)
-  float(s, inky.px, inky.py - 16, 'BLOCKED!', '#ff4d5e')
-  say(inky, 'BANNED?!', 5)
+  float(s, inky.px, inky.py - 16, txt('BLOCKED!'), '#ff4d5e')
+  say(inky, txt('BANNED?!'), 5)
 }

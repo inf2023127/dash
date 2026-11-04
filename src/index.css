@@ -5,6 +5,18 @@
   --font-ui: "Nunito", sans-serif;
 }
 
+/* Greek (ΕΛ) build: Titan One and Nunito have no Greek glyphs, so swap in
+   Greek-capable faces (Play / Comfortaa for display, Open Sans for UI). */
+html[data-lang="el"] {
+  --font-display: "Play", "Comfortaa", "Titan One", sans-serif;
+  --font-ui: "Open Sans", "Nunito", sans-serif;
+}
+
+/* Greek needs a touch more letter-spacing-free room and slightly looser lines. */
+html[data-lang="el"] .font-display {
+  letter-spacing: 0.01em;
+}
+
 html,
 body {
   height: 100%;
@@ -135,14 +147,6 @@ body {
   }
   50% {
     transform: rotate(2deg);
-  }
-}
-@keyframes baitCount {
-  from {
-    width: 100%;
-  }
-  to {
-    width: 0%;
   }
 }
 @keyframes shakeX {

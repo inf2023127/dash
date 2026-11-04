@@ -1,3 +1,4 @@
+import { txt } from './i18n'
 // Data-Dash level definitions.
 // Each level has its own grid size (progressively larger) and is built from
 // wall SEGMENTS on a cols x rows grid (borders auto-walled), which keeps
@@ -58,12 +59,12 @@ export interface LevelDef {
 }
 
 export const PII_LABELS = [
-  'Home address',
-  'Phone number',
-  'Password',
-  'School name',
-  'Birthday',
-  'Wi-Fi name',
+  txt('Home address'),
+  txt('Phone number'),
+  txt('Password'),
+  txt('School name'),
+  txt('Birthday'),
+  txt('Wi-Fi name'),
 ]
 
 export interface BuiltLevel {
@@ -160,28 +161,28 @@ export const GHOST_INFO: Record<
   { name: string; role: string; color: string; desc: string }
 > = {
   blinky: {
-    name: 'BLINKY',
-    role: 'Phish Bot',
+    name: txt('BLINKY'),
+    role: txt('Phish Bot'),
     color: '#ff4d5e',
-    desc: 'Chases you and lures you with fake prize links.',
+    desc: txt('Chases you and lures you with fake prize links.'),
   },
   pinky: {
-    name: 'PINKY',
-    role: 'Snooper',
+    name: txt('PINKY'),
+    role: txt('Snooper'),
     color: '#ff7bd5',
-    desc: 'Ambushes you with unverified links & spyware gifts.',
+    desc: txt('Ambushes you with unverified links & spyware gifts.'),
   },
   inky: {
-    name: 'INKY',
-    role: 'Toxic Troll',
+    name: txt('INKY'),
+    role: txt('Toxic Troll'),
     color: '#35e0ff',
-    desc: 'Trolls the chat with scripts. Report & Block him!',
+    desc: txt('Trolls the chat with scripts. Report & Block him!'),
   },
   clyde: {
-    name: 'CLYDE',
-    role: 'Ad-Tracker',
+    name: txt('CLYDE'),
+    role: txt('Ad-Tracker'),
     color: '#ffa02f',
-    desc: 'Drops cookies & fake "free skin" gift boxes.',
+    desc: txt('Drops cookies & fake "free skin" gift boxes.'),
   },
 }
 
@@ -190,24 +191,24 @@ export interface TauntPhrase {
   tip: string
 }
 export const TAUNTS: TauntPhrase[] = [
-  { say: 'LOUD!', tip: 'Cyberbullying: screenshot it, then block & report' },
-  { say: "YOU'RE NO GOOD!", tip: 'Troll words are scripts — not the truth' },
-  { say: 'NOBODY WANTS YOU!', tip: 'Trolls target everyone. It says nothing about you' },
-  { say: 'LOG OFF! QUIT!', tip: 'Walking away is power. Tell an adult' },
-  { say: 'SHARE YOUR PASSWORD!', tip: 'Never trade data to stop bullying — that is a trap' },
+  { say: txt('LOUD!'), tip: txt('Cyberbullying: screenshot it, then block & report') },
+  { say: txt('YOU\'RE NO GOOD!'), tip: txt('Troll words are scripts — not the truth') },
+  { say: txt('NOBODY WANTS YOU!'), tip: txt('Trolls target everyone. It says nothing about you') },
+  { say: txt('LOG OFF! QUIT!'), tip: txt('Walking away is power. Tell an adult') },
+  { say: txt('SHARE YOUR PASSWORD!'), tip: txt('Never trade data to stop bullying — that is a trap') },
 ]
 export const BLINKY_LURES: TauntPhrase[] = [
-  { say: 'FREE ROBUX — CLICK!', tip: '"Free prizes" are phish bait — check the URL first' },
-  { say: 'ACCOUNT LOCKED! URGENT!', tip: 'Urgency is a trick. Real games never rush your login' },
-  { say: 'YOU WON A PRIZE! OPEN NOW', tip: 'You did not enter, you cannot win. It is a trap' },
-  { say: 'TYPE YOUR PASSWORD HERE', tip: 'No real site ever asks for your password in chat' },
-  { say: 'VERIFY QUICKLY! .xyz', tip: 'Typo domains with .xyz / .win = close the tab' },
+  { say: txt('FREE ROBUX — CLICK!'), tip: txt('"Free prizes" are phish bait — check the URL first') },
+  { say: txt('ACCOUNT LOCKED! URGENT!'), tip: txt('Urgency is a trick. Real games never rush your login') },
+  { say: txt('YOU WON A PRIZE! OPEN NOW'), tip: txt('You did not enter, you cannot win. It is a trap') },
+  { say: txt('TYPE YOUR PASSWORD HERE'), tip: txt('No real site ever asks for your password in chat') },
+  { say: txt('VERIFY QUICKLY! .xyz'), tip: txt('Typo domains with .xyz / .win = close the tab') },
 ]
 export const PINKY_SPY: TauntPhrase[] = [
-  { say: 'I SEE YOU!', tip: 'Keep location, school and home private — always' },
-  { say: "WHAT'S YOUR REAL NAME?", tip: 'Never share real name + city together' },
-  { say: 'SEND ME A SELFIE', tip: 'Photos stay forever. Would you post it publicly?' },
-  { say: 'SHOW ME YOUR SCREEN!', tip: 'Shoulder-surfing is real — privacy filter first' },
+  { say: txt('I SEE YOU!'), tip: txt('Keep location, school and home private — always') },
+  { say: txt('WHAT\'S YOUR REAL NAME?'), tip: txt('Never share real name + city together') },
+  { say: txt('SEND ME A SELFIE'), tip: txt('Photos stay forever. Would you post it publicly?') },
+  { say: txt('SHOW ME YOUR SCREEN!'), tip: txt('Shoulder-surfing is real — privacy filter first') },
 ]
 
 export const LEVELS: LevelDef[] = [
@@ -215,9 +216,9 @@ export const LEVELS: LevelDef[] = [
     id: 1,
     cols: 21,
     rows: 17,
-    name: 'GAMING LOBBY',
-    sub: 'Level 1',
-    desc: 'Fake links, stranger gifts, public Wi-Fi — and a merchant with gear.',
+    name: txt('GAMING LOBBY'),
+    sub: txt('Level 1'),
+    desc: txt('Fake links, stranger gifts, public Wi-Fi — and a merchant with gear.'),
     walls: [
       [5, 1, 5, 5],
       [11, 1, 11, 5],
@@ -290,15 +291,15 @@ export const LEVELS: LevelDef[] = [
     ghostSpeed: 104,
     fakeUrl: 'dlsc0rd-security.ru',
     realUrl: 'discord.com/verify',
-    tip: 'Before you click a link, scan the web address for typos. "dlsc0rd" is NOT "discord" — one zero hides the trap.',
+    tip: txt('Before you click a link, scan the web address for typos. "dlsc0rd" is NOT "discord" — one zero hides the trap.'),
   },
   {
     id: 2,
     cols: 25,
     rows: 21,
-    name: 'SOCIAL STREAM',
-    sub: 'Level 2',
-    desc: 'A wider feed: geotags, screen-peekers and risky shares.',
+    name: txt('SOCIAL STREAM'),
+    sub: txt('Level 2'),
+    desc: txt('A wider feed: geotags, screen-peekers and risky shares.'),
     walls: [
       [5, 1, 5, 5],
       [11, 1, 11, 5],
@@ -381,15 +382,15 @@ export const LEVELS: LevelDef[] = [
     ghostSpeed: 114,
     fakeUrl: 'insta-gr0ut.com/free',
     realUrl: 'instagram.com',
-    tip: 'Someone watching over your shoulder can read your code. Pull down your privacy filter before you type credentials.',
+    tip: txt('Someone watching over your shoulder can read your code. Pull down your privacy filter before you type credentials.'),
   },
   {
     id: 3,
     cols: 29,
     rows: 25,
-    name: 'GROUP CHAT',
-    sub: 'Level 3',
-    desc: 'The full arena: trolls, spam chains and one brave upstander.',
+    name: txt('GROUP CHAT'),
+    sub: txt('Level 3'),
+    desc: txt('The full arena: trolls, spam chains and one brave upstander.'),
     walls: [
       [5, 1, 5, 5],
       [11, 1, 11, 5],
@@ -483,6 +484,6 @@ export const LEVELS: LevelDef[] = [
     ghostSpeed: 126,
     fakeUrl: 'free-robu4.win',
     realUrl: 'roblox.com/dev',
-    tip: 'Screenshot bullying messages as proof, then block and report. Never fight back with more insults — walk away strong.',
+    tip: txt('Screenshot bullying messages as proof, then block and report. Never fight back with more insults — walk away strong.'),
   },
 ]

@@ -11,6 +11,11 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  server: {
+    host: true, // listen on 0.0.0.0 so the sandbox/tunnel preview can reach it
+    port: 5173,
+    allowedHosts: true, // accept the proxied preview hostname
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
