@@ -21,6 +21,8 @@
 // strings, and this module stays testable headlessly.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { LEVELS } from './levels'
+
 export type ProfileKind = 'student' | 'educator'
 
 /** what the game remembers per question id: asked, missed, and the last one */
@@ -56,7 +58,13 @@ export type ProfileError = 'NAME_EMPTY' | 'NAME_SHORT' | 'NAME_LONG' | 'NAME_DUP
 export const MAX_PROFILES = 12
 export const NAME_MIN = 2
 export const NAME_MAX = 18
-export const MISSIONS = 3
+/**
+ * How many missions there are to clear. Derived from the level list, never typed
+ * in: the profile store clamps `unlocked` to this, so a hand-written number that
+ * falls behind LEVELS.length would lock the newest mission forever with no way to
+ * open it (and no test that could see it happen).
+ */
+export const MISSIONS = LEVELS.length
 
 const KEY = 'datadash-profiles'
 const LEGACY_SAVE = 'datadash-save'

@@ -25,6 +25,13 @@ await build({
   outfile: 'scripts/.classroom.cjs',
 })
 await build({
+  entryPoints: ['src/game/levels.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  outfile: 'scripts/.levels-sim.cjs',
+})
+await build({
   entryPoints: ['src/game/i18n.ts'],
   bundle: true,
   format: 'cjs',
@@ -42,6 +49,8 @@ const E = require('./.engine.cjs')
 const C = require('./.challenges.cjs')
 const K = require('./.classroom.cjs')
 const P = require('./.profiles.cjs')
+const LV = require('./.levels-sim.cjs')
+const MISSIONS = LV.LEVELS.length
 // effects and shouts are translated the moment the engine pushes them, so a test
 // that looks for one has to ask for it in the language the run is playing in —
 // hard-coding the English copy would pass in EN and read as a missing chip in EL
@@ -2285,7 +2294,7 @@ else fail('report & block failed: ' + JSON.stringify(evs))
   else fail('the rescued clear skipped the payout: ' + g4.clearBonus)
 
   // 8. the win rule survives every maze, so no level quietly re-adds a condition
-  for (const li of [0, 1, 2]) {
+  for (let li = 0; li < MISSIONS; li++) {
     const gm = E.createGame(li)
     gm.time = 90
     gm.introT = 0
@@ -2436,6 +2445,102 @@ else fail('report & block failed: ' + JSON.stringify(evs))
       ok('a CATCH won on the second try is docked the same way, and still costs no heart — the rule is not per card type')
     else fail(`catch retry mishandled: score +${d.score - scoreD} actor=${d.scn.actor} dead=${caught} lives=${d.lives}/${livesD}`)
   } else fail(`test setup: no question card opened (active=${d.scn.active} qid=${d.scn.qid})`)
+}
+
+// ─── 28. The mission list: six levels, and the rules that keep them all honest ───
+{
+  // 1. the profile clamp IS the list. A hand-written number that falls behind
+  //    LEVELS.length would lock the newest mission with no way to open it.
+  if (P.MISSIONS === MISSIONS && MISSIONS >= 3)
+    ok(`profiles clamps unlocks to the real mission count (${MISSIONS})`)
+  else fail(`MISSIONS=${P.MISSIONS} but LEVELS has ${MISSIONS}`)
+
+  // 2. ids run 1..N and every level is reachable by index, including a stale save
+  const ids = LV.LEVELS.map((d) => d.id)
+  if (ids.every((id, i) => id === i + 1)) ok(`mission ids run 1..${MISSIONS} — no gap, no duplicate for the list keys`)
+  else fail(`ids out of order: ${ids.join(',')}`)
+  if (E.createGame(MISSIONS - 1).def.id === MISSIONS && E.createGame(99).def.id === MISSIONS && E.createGame(-4).def.id === 1)
+    ok('an out-of-range level index clamps to a real mission instead of crashing a save')
+  else fail('createGame does not clamp its index')
+
+  // 3. a declared tile that does not survive the build is a tile that does not exist:
+  //    setKind overwrites, so an overlapping special silently deletes a feature
+  //    (level 1 shipped with its second incognito gate living under a PII tile)
+  let swallowed = 0
+  const kindOf = (d, [c, r]) => LV.buildLevel(d).kinds[r * d.cols + c]
+  for (const d of LV.LEVELS) {
+    const want = [
+      ['power', d.power],
+      ['pii', d.pii],
+      ['gateP', d.gateP],
+      ['gateH', d.gateH],
+      ['vpn', d.vpn],
+      ['doorT', [d.doorT]],
+      ['doorF', [d.doorF]],
+      ['magnet', [d.magnet]],
+      ['filter', [d.filter]],
+      ['bait', [d.bait]],
+      ['up', [d.entropy.up]],
+      ['num', [d.entropy.num]],
+      ['spec', [d.entropy.spec]],
+    ]
+    for (const [kind, list] of want) {
+      for (const cell of list) {
+        if (kindOf(d, cell) !== kind) {
+          swallowed++
+          console.error(`  · L${d.id} ${kind} at ${cell.join(',')} became "${kindOf(d, cell)}"`)
+        }
+      }
+    }
+  }
+  if (!swallowed) ok('every special tile in every mission survives the build as its own kind')
+  else fail(`${swallowed} special tile(s) silently overwritten by another`)
+
+  // 4. the privacy loop needs a renewable bubble: one gate per level used to mean
+  //    the whole secure-a-PII mechanic died after its first use
+  let thin = 0
+  for (const d of LV.LEVELS) if (d.gateP.length < 2 || d.gateH.length < 1 || d.pii.length < 6) thin++
+  if (!thin) ok('every mission carries 2+ incognito gates, an HTTPS gate and 6+ data tiles to secure')
+  else fail(`${thin} mission(s) too thin to teach the privacy loop`)
+
+  // 5. four threats and the eye, on every floor
+  let blind = 0
+  for (const d of LV.LEVELS) {
+    const kinds = d.spawns.map((x) => x[0]).sort().join(',')
+    if (kinds !== 'blinky,clyde,inky,pinky' || !d.looker) blind++
+  }
+  if (!blind) ok('every mission spawns all four threats and a Looker to hide from')
+  else fail(`${blind} mission(s) missing a threat or the eye`)
+
+  // 6. rank 5 (the Data Magnet) has to be reachable inside each maze's own payout,
+  //    or the perk reads as broken on the small levels
+  let wall = 0
+  for (const d of LV.LEVELS) {
+    const g = E.createGame(LV.LEVELS.indexOf(d))
+    const dots = (() => {
+      let n2 = 0
+      for (let i = 0; i < g.pellets.length; i++) if (g.pellets[i]) n2++
+      return n2
+    })()
+    const payout = dots * 10 + g.piiTotal * 50 + 300 + g.lives * 150 + g.piiTotal * E.PII_SECURE_BONUS + E.PII_CLEAN_SWEEP
+    if (4 * g.rankStep > payout) {
+      wall++
+      console.error(`  · L${d.id} rank 5 needs ${4 * g.rankStep}, the floor can pay ${payout}`)
+    }
+  }
+  if (!wall) ok('rank 5 is reachable from the dots and data on every single floor')
+  else fail(`${wall} mission(s) where the Data Magnet can never be earned`)
+
+  // 7. a mission is winnable by the dots alone, at every size the list offers
+  for (const d of LV.LEVELS) {
+    const g = E.createGame(LV.LEVELS.indexOf(d))
+    g.introT = 0
+    for (let i = 0; i < g.pellets.length; i++) g.pellets[i] = 0
+    g.left = 0
+    E.updateGame(g, { desired: { x: 0, y: 0 } }, DT)
+    if (g.phase !== 'clear') fail(`mission ${d.id} does not end on a clean floor: ${g.phase}`)
+  }
+  ok(`all ${MISSIONS} missions end the moment their floor is clean`)
 }
 
 console.log(fails ? `\nMECHANICS RESULT: FAIL (${fails})` : '\nMECHANICS RESULT: OK')

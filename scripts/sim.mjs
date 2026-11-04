@@ -5,6 +5,13 @@ import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
 
 await build({
+  entryPoints: ['src/game/levels.ts'],
+  bundle: true,
+  format: 'cjs',
+  platform: 'node',
+  outfile: 'scripts/.levels-sim-smoke.cjs',
+})
+await build({
   entryPoints: ['src/game/engine.ts'],
   bundle: true,
   format: 'cjs',
@@ -12,6 +19,7 @@ await build({
   outfile: 'scripts/.engine.cjs',
 })
 const E = require('./.engine.cjs')
+const LV = require('./.levels-sim-smoke.cjs')
 
 const DT = 1 / 60
 const dirs = [
@@ -32,7 +40,8 @@ const fail = (m) => {
   console.error('  ✗ ' + m)
 }
 
-for (const lvl of [0, 1, 2]) {
+// every mission in the list — a hand-typed count is how a new level goes unsmoked
+for (let lvl = 0; lvl < LV.LEVELS.length; lvl++) {
   console.log(`\n=== Sim level ${lvl + 1} ===`)
   const s = freshGame(lvl)
   const input = { desired: { x: 0, y: 0 } }

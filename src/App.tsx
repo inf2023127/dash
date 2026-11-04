@@ -2371,7 +2371,7 @@ export default function App() {
         <Backdrop />
         <div className="relative z-10 flex h-full flex-col items-center justify-center gap-4 px-4">
           <h2 className="font-display text-3xl sm:text-4xl text-white text-glow-cyan">{txt('CHOOSE MISSION')}</h2>
-          <div className="flex w-full max-w-lg flex-col gap-3">
+          <div className="flex w-full max-w-lg flex-col gap-3 my-auto max-h-full overflow-y-auto overscroll-contain pr-1">
             {LEVELS.map((lv, i) => {
               const locked = i + 1 > save.unlocked
               return (
@@ -2401,7 +2401,7 @@ export default function App() {
                       <div
                         key={d}
                         className="h-2.5 w-2.5 rounded-full"
-                        style={{ background: d < i + 1 ? '#ff4d5e' : '#22304f' }}
+                        style={{ background: d < Math.ceil(((i + 1) * 3) / LEVELS.length) ? '#ff4d5e' : '#22304f' }}
                       />
                     ))}
                   </div>
@@ -2885,7 +2885,7 @@ export default function App() {
               <div className="flex justify-center"><IconTrophy size={64} /></div>
               <div className="font-display mt-1 text-3xl text-[#ffd23f] text-glow-yellow">{txt('DATA DEFENDER!')}</div>
               <div className="mt-1 text-[11px] font-extrabold tracking-widest text-white/60 uppercase">
-                {txt('All three missions cleared')}</div>
+                {LEVELS.length}/{LEVELS.length} {txt('MISSIONS CLEARED')}</div>
               <div className="mt-3">
                 <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('FINAL SCORE')}</div>
                 <div className="font-display text-4xl text-[#35e0ff] text-glow-cyan">{ui.score}</div>

@@ -44,13 +44,18 @@ Take Pac-Man. Replace the world with a network:
 
 Each ghost has taunt bubbles *paired with an educational tip*, so the lesson arrives at the exact moment of the threat.
 
-### Three missions (levels)
+### Six missions (levels)
 
-Progressively larger mazes, progressively faster ghosts:
+Progressively larger mazes, progressively faster ghosts, one online habit per floor:
 
 1. **GAMING LOBBY** (21×17) — *Fake links, stranger gifts, public Wi-Fi — and a merchant with gear.* Doors: `dlsc0rd-security.ru` vs `discord.com/verify`.
 2. **SOCIAL STREAM** (25×21) — *A wider feed: geotags, screen-peekers and risky shares.* Doors: `insta-gr0ut.com/free` vs `instagram.com`.
 3. **GROUP CHAT** (29×25) — *The full arena: trolls, spam chains and one brave upstander.* Doors: `free-robu4.win` vs `roblox.com/dev`.
+4. **WI-FI PLAZA** (29×25) — *The mall: open Wi-Fi under the food court, a loyalty card that wants your birthday.* Doors: `megamart-free.net` vs `megamart.com`.
+5. **THE PASSWORD VAULT** (31×25) — *Rings of vault doors, one key tile per ring, and a core you have to commit to.* Doors: `vaultp4ss-app.win` vs `vaultpass.app`.
+6. **DATA BROKER TOWER** (33×25) — *The top floor: every habit you traded away is filed, matched and sold.* Doors: `brokercheck.com.report` vs `brokercheck.com`.
+
+Missions 4-6 reuse the mechanic each one teaches: the plaza is Rule 5 (public Wi-Fi), the vault is Rule 3 (passwords) with its `doorT`/`doorF` pair guarding the core, and the tower is the `scenarios.ts` loyalty-card footprint, where the fake URL is a *real* domain used as a prefix — the lesson being that a well-known name in a link proves nothing. Ghost speed climbs `104 → 114 → 126 → 132 → 138 → 144` against the player's 150 px/s, so a chased player can always outrun the tail of the pack; the last three floors are ~10% longer than GROUP CHAT in open cells (520/553/558 vs 490) rather than 3× its maze size, because a floor that only looks bigger teaches nothing new.
 
 Every level-clear screen delivers a concrete safety tip (spot the typo'd domain, use a privacy filter, screenshot–block–report bullying).
 
@@ -138,7 +143,7 @@ data-dash/
 │   ├── utils/cn.ts            # clsx + tailwind-merge helper
 │   └── game/
 │       ├── engine.ts          # Core game loop: movement, ghosts, exposure, fights, economy
-│       ├── levels.ts          # 3 maze definitions, PII labels, ghost roster, taunts/tips
+│       ├── levels.ts          # 6 maze definitions, PII labels, ghost roster, taunts/tips
 │       ├── challenges.ts      # URL / password / PII / riddle / awareness challenge banks
 │       ├── classroom.ts       # Classroom Mode: teacher questions — validation, storage, JSON packs
 │       ├── profiles.ts        # Roster: per-player progress, roles, class report, migration
@@ -174,7 +179,7 @@ Headless Node scripts (bundled on the fly with esbuild — no test framework nee
 
 ```bash
 node scripts/check.mjs        # validates all mazes: reachability, borders, tile sanity
-node scripts/sim.mjs          # engine smoke test across all 3 levels
+node scripts/sim.mjs          # engine smoke test across every mission in the list
 node scripts/sim2.mjs         # targeted mechanics regression tests
 node scripts/render-test.mjs  # renderer smoke test (stubbed canvas context)
 node scripts/app-render.mjs   # React shell render (roster on the title, migration, junk storage)
@@ -184,7 +189,7 @@ npm test                      # all six, in sequence
 
 Every script also runs the **Greek** build: prefix with `DASH_LANG=el` (e.g. `DASH_LANG=el node scripts/sim.mjs`) to smoke-test localized content, and `node scripts/i18n.mjs` fails if any `txt('…')` string lacks a Greek entry or if a catalog entry goes unused.
 
-`check.mjs` is the design guard-rail for the hand-authored levels: it BFS-verifies that the player can reach **every** pellet and special tile, that ghost spawns/patrols live in the main ghost region, that borders are sealed on the ghost grid, that the report zone is wall-free, and that no two special kinds overlap.
+`check.mjs` is the design guard-rail for the hand-authored levels, and it loops the whole list rather than a hard-coded count. Per maze it BFS-verifies that the player can reach **every** pellet and special tile, that ghost spawns/patrols live in the main ghost region, that borders are sealed on the ghost grid, that the report zone is wall-free, and that no two special kinds overlap — `buildLevel` writes tile kinds into a single array, so an overlap does not fail the build, it silently deletes whichever feature was placed second. That last rule found a real one: LEVEL 1 shipped with its second incognito gate on the same cell as a PII tile, so the gate had never existed in play. Across the list it checks that mission ids run `1..LEVELS.length` (the profile store clamps unlocks to that length and the level cards are keyed by id), that names are unique, that ghost speed never dips as missions grow and that no floor is much shorter than the one before it.
 
 ---
 
@@ -192,11 +197,11 @@ Every script also runs the **Greek** build: prefix with `DASH_LANG=el` (e.g. `DA
 
 ### Architecture decisions
 
-- **Data-driven levels.** Mazes are authored as wall *segments* on a `cols × rows` grid with auto-walled borders (`levels.ts`), which keeps corridors wide and kid-friendly and makes automated validation practical. Grid sizes grow per level (21×17 → 25×21 → 29×25) to ramp difficulty without changing the rule set.
+- **Data-driven levels.** Mazes are authored as wall *segments* on a `cols × rows` grid with auto-walled borders (`levels.ts`), which keeps corridors wide and kid-friendly and makes automated validation practical. Grid sizes grow per level (21×17 → 25×21 → 29×25 → 29×25 → 31×25 → 33×25) to ramp difficulty without changing the rule set. `unlocked` in a player's profile is clamped to `LEVELS.length`, so adding a mission needs no counter touched anywhere else — and adding one without running `check.mjs` is how a level ships with a dead tile in it.
 - **Engine / renderer / UI separation.** `engine.ts` is a pure-ish state machine (`createGame` / `updateGame` + explicit action functions like `doReportBlock`, `resolveBait`, `buyItem`), `render.ts` draws from state, and `App.tsx` owns React UI and input. This split is what makes the headless test scripts possible — the whole game logic runs in Node without a DOM.
 - **Content as code.** Challenges, scenarios, ghost taunts, PII labels, tips, and the Five Rules are all plain data structures in TS files. Adding a new scenario or URL challenge is a data edit, not a code change — and every taunt is structurally paired with its educational tip so lessons can't ship without one.
 - **No game engine, no assets.** Canvas 2D + synthesized audio + procedural particles keep the bundle tiny and the single-file build viable.
-- **Difficulty as a dial.** Ghost base speed scales per level (104 → 114 → 126) *and* with player exposure (`v *= 1 + (exposure/100)*0.4`) — sloppy play makes threats physically faster, a mechanical metaphor for rising risk.
+- **Difficulty as a dial.** Ghost base speed scales per level (104 → 114 → 126 → 132 → 138 → 144) *and* with player exposure (`v *= 1 + (exposure/100)*0.4`) — sloppy play makes threats physically faster, a mechanical metaphor for rising risk.
 - **Economy with meaning.** Points/credits are awarded for *safe* behaviours (securing PII +50, verified door +100, report & block +75) and exposure is charged for mistakes (bait fail, challenge fail) — the score itself teaches the curriculum. Challenge XP is tiered the same way it is earned: `+250` cold, less with every wrong tap before the right one.
 
 ### Languages (EN / ΕΛ)
@@ -231,7 +236,7 @@ Because levels are hand-authored and the engine is timing-sensitive, validation 
 
 | Category | Count |
 |---|---|
-| Missions (maze levels) | 3 |
+| Missions (maze levels) | 6 |
 | Threat ghosts | 4 |
 | Branching scenarios (EN/GR) | 11 |
 | URL phishing challenge sets | 6 |
