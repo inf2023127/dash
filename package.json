@@ -14,7 +14,8 @@
     "i18n": "node scripts/i18n.mjs",
     "test": "node scripts/check.mjs && node scripts/sim.mjs && node scripts/sim2.mjs && node scripts/render-test.mjs && node scripts/app-render.mjs && node scripts/i18n.mjs",
     "app-render": "node scripts/app-render.mjs",
-    "dist": "node scripts/dist.mjs"
+    "dist": "node scripts/dist.mjs",
+    "downloads": "node scripts/downloads.mjs"
   },
   "dependencies": {
     "clsx": "2.1.1",
