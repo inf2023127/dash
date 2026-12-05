@@ -180,7 +180,10 @@ README, double-click launchers for Windows/macOS/Linux (line endings and file mo
 set per platform) and the source tree — plus `Data-Dash-source.zip`. The script
 refuses to package a build that still points at external asset files, and reads both
 archives back afterwards. Both artefacts are gitignored; only the kit's editable
-pieces live in `dist-kit/`.
+pieces live in `dist-kit/`, which also holds the template for `New-DataDash.ps1` — a
+single PowerShell script that recreates the whole project on a Windows machine, with the
+kit embedded as base64 and a SHA256 per file. `npm run dist` regenerates it and refuses
+to emit one that still has a placeholder, is not pure ASCII, or fails a PowerShell parse.
 
 ### Validation & tests
 

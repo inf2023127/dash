@@ -88,5 +88,63 @@ for (const need of ['Data-Dash.html', 'READ-ME-FIRST.txt', 'Start (Windows).bat'
   if (!kitNames.includes(need)) fail(`the kit zip has no ${need}`)
 step('both zips verified (integrity + required members)')
 
+// ── 5. the self-extracting PowerShell script ─────────────────────────────────
+// A teacher on Windows should not have to unzip, and a repo that is only a branch
+// is awkward to fetch. So the kit also ships embedded (base64) inside a .ps1 that
+// writes every file, verifies each SHA256, and can serve or build it. The script is
+// generated from dist-kit/New-DataDash.template.ps1 with three substitutions.
+const templatePs1 = path.join(template, 'New-DataDash.template.ps1')
+const outPs1 = path.join(root, 'New-DataDash.ps1')
+const ps1 = fs.readFileSync(templatePs1, 'utf8')
+
+// Manifest: every file in the kit, by relative path (forward slashes, as PowerShell
+// will see them after Expand-Archive).
+const kitFiles = []
+const walk = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) walk(full)
+    else kitFiles.push(path.relative(kitDir, full).split(path.sep).join('/'))
+  }
+}
+walk(kitDir)
+const sha = (p) => execFileSync('sha256sum', [p], { encoding: 'utf8' }).split(' ')[0]
+const manifestLines = kitFiles
+  .map((rel) => `    '${rel.replace(/'/g, "''")}' = '${sha(path.join(kitDir, rel))}'`)
+  .join('\n')
+const kitSha = sha(kitZip)
+const payload = fs.readFileSync(kitZip).toString('base64')
+const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+
+let out = ps1
+  .replace(/^    '__ENTRY__' = '__SHA256__'$/m, () => manifestLines)
+  .replace("\n__PAYLOAD__\n", `\n${payload}\n`)
+  .replace('__ZIP_SHA__', kitSha)
+  .replace('__INNER_DIR__', '.datadash-wrapper')
+  .replace('__COMMIT__', commit)
+for (const leftover of ['__PAYLOAD__', '__ZIP_SHA__', '__ENTRY__', '__SHA256__', '__COMMIT__', '__MANIFEST__'])
+  if (out.includes(leftover)) fail(`New-DataDash.ps1 still contains the placeholder ${leftover}`)
+if (/[^\x00-\x7F]/.test(out))
+  fail('New-DataDash.ps1 is not pure ASCII (Windows PowerShell 5.1 would mis-decode non-ASCII without a BOM)')
+fs.writeFileSync(outPs1, out)
+step(`wrote New-DataDash.ps1 (${(fs.statSync(outPs1).size / 1024).toFixed(0)} kB, ${kitFiles.length} entries, commit ${commit})`)
+
+// Parse the generated script if a PowerShell grammar is available locally. This
+// catches the class of mistake a hash check cannot: a payload that is intact but
+// pasted into a script that does not parse.
+const py = path.join(root, '.cache', 'venv', 'bin', 'python')
+if (fs.existsSync(py)) {
+  const probe = execFileSync(py, ['-c', [
+    'import sys, tree_sitter as ts, tree_sitter_powershell as tsp',
+    'src = open(sys.argv[1], "rb").read()',
+    'p = ts.Parser(ts.Language(tsp.language()))',
+    'print("parse_error" if p.parse(src).root_node.has_error else "parse_ok")',
+  ].join('\n'), outPs1], { encoding: 'utf8' }).trim()
+  if (probe !== 'parse_ok') fail('New-DataDash.ps1 does not parse as PowerShell')
+  step('New-DataDash.ps1 parses as PowerShell (tree-sitter grammar)')
+} else {
+  step('PowerShell grammar not installed here - syntax check skipped')
+}
+
 const kb = (p) => (fs.statSync(p).size / 1024).toFixed(0) + ' kB'
-console.log(`\nDIST RESULT: OK\n  Data-Dash-kit.zip     ${kb(kitZip)}  (game + README + launchers + source/)\n  Data-Dash-source.zip  ${kb(srcZip)}  (source only)`)
+console.log(`\nDIST RESULT: OK\n  Data-Dash-kit.zip     ${kb(kitZip)}  (game + README + launchers + source/)\n  Data-Dash-source.zip  ${kb(srcZip)}  (source only)\n  New-DataDash.ps1      ${kb(outPs1)}  (same kit, self-extracting, Windows)`)

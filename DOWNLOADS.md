@@ -1,12 +1,39 @@
 # Downloads
 
-Two bundles, both built from commit `ce6cafb` on branch `arena/fabcda7a-dash`.
+Three artefacts, all built from the committed tree of branch `arena/fabcda7a-dash`
+(`npm run dist` records the exact commit inside the PowerShell script's help text).
 They are generated artefacts: each is ignored by git and rebuilt by `npm run dist`.
 
 | File | Size | What it is |
 |---|---|---|
-| `Data-Dash-kit.zip` | ~393 kB | The classroom kit. `Data-Dash.html` (the whole game, one file), a `READ-ME-FIRST.txt`, and `source/` with the full project inside. |
-| `Data-Dash-source.zip` | ~218 kB | Just the source tree — for a developer who already knows what to do with it. |
+| `New-DataDash.ps1` | ~552 kB | **Self-extracting.** One PowerShell script that writes every file below, verifies each SHA256, and can serve (`-Serve`) or rebuild (`-Mode Build`) it. No unzip, no network, no git. |
+| `Data-Dash-kit.zip` | ~400 kB | The classroom kit. `Data-Dash.html` (the whole game, one file), a `READ-ME-FIRST.txt`, and `source/` with the full project inside. |
+| `Data-Dash-source.zip` | ~225 kB | Just the source tree — for a developer who already knows what to do with it. |
+
+## The PowerShell script
+
+```powershell
+# write all files into .\Data-Dash and open the game over http://localhost:8000
+powershell -ExecutionPolicy Bypass -File .\New-DataDash.ps1 -Serve
+
+# write the files only (Kit is the default mode)
+powershell -ExecutionPolicy Bypass -File .\New-DataDash.ps1 -Target 'D:\Class\Data-Dash'
+
+# see what it would write, then exit
+powershell -ExecutionPolicy Bypass -File .\New-DataDash.ps1 -List
+
+# no embedded payload: clone the branch instead (needs git + internet)
+.\New-DataDash.ps1 -Mode Source
+
+# write, then npm ci + npm test + npm run build (needs Node 20.19+ / 22.12+)
+.\New-DataDash.ps1 -Mode Build
+```
+
+It is **generated** from `dist-kit/New-DataDash.template.ps1` by `npm run dist`, which
+injects the kit as a base64 payload, a SHA256 of that payload and a SHA256 per file.
+The generator refuses to emit a script that still contains a placeholder, that is not
+pure ASCII (Windows PowerShell 5.1 would mis-decode non-ASCII without a BOM), or that
+does not parse as PowerShell.
 
 ## Contents of the kit
 
@@ -27,6 +54,9 @@ source/                     React + TypeScript + Vite project, no node_modules
   right `<title>`, so the launchers do what the README claims.
 * `sh -n` parses the shell launcher; the `.bat` is CRLF.
 * Both zips pass `unzip -t`.
+* `New-DataDash.ps1`: its base64 payload decodes to a zip whose SHA256 equals the
+  embedded `$ZipSha256`; its 38 manifest entries match the zip's 38 files with no
+  hash mismatch; it parses cleanly with a PowerShell grammar; it is pure ASCII.
 
 ## Rebuilding
 
@@ -35,7 +65,18 @@ npm ci && npm run build && npm run dist
 ```
 
 `npm run dist` re-copies `dist/index.html`, re-exports the source via
-`git archive HEAD` (so only tracked files, never stray local files), and re-zips both.
+`git archive HEAD` (so only tracked files, never stray local files), re-zips both, and
+regenerates `New-DataDash.ps1` from its template.
+
+## Not verified here
+
+There is no PowerShell interpreter in the development sandbox and the pwsh release
+download is blocked by the network allowlist, so the script has been checked
+**statically** (grammar parse, payload hashes, ASCII, marker hygiene) but never
+executed. Anything Windows-specific — `Expand-Archive`, the `HttpListener` used by
+`-Serve` — follows documented .NET behaviour and has no runtime proof from this
+machine. Run it once with `-Target` pointing at a scratch folder before trusting it
+with a class.
 
 ## Known limits (deliberate, documented in the README)
 
