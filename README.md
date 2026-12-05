@@ -172,7 +172,15 @@ npm install
 npm run dev       # start dev server
 npm run build     # production build → single HTML file in dist/
 npm run preview   # preview the production build
+npm run dist      # build + package the two download bundles (see DOWNLOADS.md)
 ```
+
+`npm run dist` writes `Data-Dash-kit.zip` — the one-file game with a plain-English
+README, double-click launchers for Windows/macOS/Linux (line endings and file modes
+set per platform) and the source tree — plus `Data-Dash-source.zip`. The script
+refuses to package a build that still points at external asset files, and reads both
+archives back afterwards. Both artefacts are gitignored; only the kit's editable
+pieces live in `dist-kit/`.
 
 ### Validation & tests
 

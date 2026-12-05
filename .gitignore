@@ -3,3 +3,8 @@ dist
 scripts/.*.cjs
 *.log
 .DS_Store
+
+# download bundles (built locally, attached to the chat — see DOWNLOADS.md)
+/Data-Dash-kit.zip
+/Data-Dash-source.zip
+/download/
