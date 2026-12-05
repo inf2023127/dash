@@ -10,6 +10,37 @@ They are generated artefacts: each is ignored by git and rebuilt by `npm run dis
 | `Data-Dash-kit.zip` | ~400 kB | The classroom kit. `Data-Dash.html` (the whole game, one file), a `READ-ME-FIRST.txt`, and `source/` with the full project inside. |
 | `Data-Dash-source.zip` | ~225 kB | Just the source tree — for a developer who already knows what to do with it. |
 
+## Running it on your own computer
+
+**Play only, no tools at all:** download `Data-Dash.html` and double-click it.
+
+**Paste-able installer** (about 4 kB - safe to paste, unlike a script carrying the whole
+payload as base64, which terminals truncate). Both do the same thing: fetch the branch
+tarball, check the Node version before starting, `npm ci`, run the full test suite, then
+`npm run build` and leave you a playable `dist/index.html`.
+
+macOS / Linux:
+
+```sh
+sh install.sh            # or: sh install.sh MyFolder
+```
+
+Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+They live in `dist-kit/` in the repo, so `curl -fsSLO <raw github url>` works too, and
+the branch tarball they use is
+`https://codeload.github.com/inf2023127/dash/tar.gz/refs/heads/arena/fabcda7a-dash`.
+
+Fetch the source only (no install, no git):
+
+```sh
+node fetch-datadash.mjs                 # scripts/fetch-datadash.mjs
+```
+
 ## The PowerShell script
 
 ```powershell
