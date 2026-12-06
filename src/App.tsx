@@ -1,3 +1,4 @@
+import { txt } from './game/i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cn } from './utils/cn'
 import { LEVELS, GHOST_INFO, type GhostKind } from './game/levels'
@@ -7,9 +8,11 @@ import {
   doPrivacyShield,
   doReportBlock,
   resolveBait,
+  BAIT_SECONDS,
   challengeTap,
   dismissScenario,
   doFight,
+  WIN_XP,
   openShop,
   closeShop,
   buyItem,
@@ -17,42 +20,78 @@ import {
   type GameEvent,
 } from './game/engine'
 import { itemById } from './game/items'
+import type { ScnCat } from './game/scenarios'
+import {
+  ALL_CATS,
+  LIMITS,
+  MAX_OPTIONS,
+  MAX_QUESTIONS,
+  MIN_OPTIONS,
+  clearQuestions,
+  draftOf,
+  emptyDraft,
+  exampleDraft,
+  exportPack,
+  seedFromBank,
+  isClassQuestion,
+  loadClassroom,
+  mergePack,
+  setPackScope,
+  adoptSharedPack,
+  orphanCount,
+  removeQuestion,
+  setMode,
+  upsertDraft,
+  type Classroom,
+  type Draft,
+  type DraftError,
+} from './game/classroom'
 import { renderFrame } from './game/render'
+import { QUESTIONS } from './game/challenges'
+import {
+  MAX_PROFILES,
+  MISSIONS as MISSIONS_MAX,
+  NAME_MAX,
+  NAME_MIN,
+  activeProfile,
+  addProfile,
+  askedCount,
+  canHoldTime,
+  classReport,
+  educatorsOf,
+  initialsOf,
+  loadRoster,
+  masteredCount,
+  missedCount,
+  nameErrors,
+  packScopeFor,
+  profileById,
+  recordRun,
+  removeProfile,
+  renameProfile,
+  resetProgress,
+  setActive,
+  setKind,
+  setTeacher,
+  topMissed,
+  type Profile,
+  type ProfileError,
+  type ProfileKind,
+  type Roster,
+} from './game/profiles'
+import type { QMem } from './game/profiles'
 import { ensureAudio, sfx, isMuted, setMuted } from './game/audio'
-
-const SAVE_KEY = 'datadash-save'
-interface Save {
-  hi: number
-  unlocked: number
-}
-function loadSave(): Save {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY)
-    if (raw) {
-      const p = JSON.parse(raw)
-      return { hi: p.hi | 0, unlocked: Math.min(3, Math.max(1, p.unlocked | 0)) }
-    }
-  } catch {
-    /* ignore */
-  }
-  return { hi: 0, unlocked: 1 }
-}
-function persistSave(s: Save) {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(s))
-  } catch {
-    /* ignore */
-  }
-}
+import { LangSeg, LangHudBtn, LangHint } from './LangPicker'
+import { switchLang } from './game/i18n'
 
 const TIPS = [
-  'Passwords are like toothbrushes: never share yours, and change them often.',
-  'Before sharing a photo, ask: "Would I be okay if my whole class saw this?"',
-  'Turn off location tags before posting photos from home or school.',
-  'If a stranger offers you "free" stuff, it is a trap. Close the chat.',
-  'Two-factor authentication is a second lock on your door — use both.',
-  'Bullied in a chat? Screenshot it as proof, then block, report and tell a trusted adult.',
-  'Free Wi-Fi is like a phone call in a crowded room — anyone can listen.',
+  txt('Passwords are like toothbrushes: never share yours, and change them often.'),
+  txt('Before sharing a photo, ask: "Would I be okay if my whole class saw this?"'),
+  txt('Turn off location tags before posting photos from home or school.'),
+  txt('If a stranger offers you "free" stuff, it is a trap. Close the chat.'),
+  txt('Two-factor authentication is a second lock on your door — use both.'),
+  txt('Bullied in a chat? Screenshot it as proof, then block, report and tell a trusted adult.'),
+  txt('Free Wi-Fi is like a phone call in a crowded room — anyone can listen.'),
 ]
 
 interface UiSnap {
@@ -71,6 +110,8 @@ interface UiSnap {
   time: number
   phase: string
   left: number
+  piiSecured: number
+  piiTotal: number
   critical: boolean
   entUp: boolean
   entNum: boolean
@@ -80,6 +121,7 @@ interface UiSnap {
   magnetT: number
   filterT: number
   inLight: boolean
+  inCone: boolean
   overReason: string
   breach: string[]
   clearBonus: number
@@ -87,6 +129,7 @@ interface UiSnap {
   weapon: string | null
   gear: string | null
   merchantNear: boolean
+  fightReady: boolean
   shopOpen: boolean
   shopStock: string[]
   scn: null | {
@@ -100,6 +143,8 @@ interface UiSnap {
     risk: string
     goal: string
     items: { text: string; icon: number; picked: boolean; wrong: boolean }[]
+    /** which awareness question this card is asking ('' for hands-on puzzles) */
+    qid: string
     time: number
     timeMax: number
     result: null | { verdict: string; effects: string[] }
@@ -226,12 +271,16 @@ function GhostIntroRow({ small }: { small?: boolean }) {
 
 function ControlsGuide() {
   const rows: [string, string][] = [
-    ['MOVE', 'Arrows / WASD / D-Pad'],
-    ['PRIVACY SHIELD', 'E or Space — costs 15 bandwidth'],
-    ['REPORT & BLOCK', 'R — traps the Troll nearby'],
-    ['FIGHT', 'X — duel a threat (weapon or 2FA)'],
-    ['MERCHANT', 'B — buy weapons & gear'],
-    ['PAUSE', 'P or Esc'],
+    [txt('MOVE'), txt('Arrows / WASD / D-Pad')],
+    [txt('PRIVACY SHIELD'), txt('E or Space — costs 15 bandwidth')],
+    [txt('REPORT & BLOCK'), txt('R — traps the Troll nearby')],
+    [txt('FIGHT'), txt('X — duel a threat (weapon or 2FA)')],
+    [txt('MERCHANT'), txt('B — buy weapons & gear')],
+    [txt('PAUSE'), txt('P or Esc')],
+    [txt('LANGUAGE'), txt('L — English / Ελληνικά')],
+    [txt('HEARTS'), txt('Three hearts — a wrong answer costs one, none left ends the run')],
+    [txt('THE EYE'), txt('Stand in the Looker’s beam — the ghosts lose you, but it reads a key tile')],
+    [txt('TO WIN'), txt('Clear every yellow dot — that ends the mission. Red private data is a bonus sweep: your choice, never a lock on the exit')],
   ]
   return (
     <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-left w-full">
@@ -245,6 +294,942 @@ function ControlsGuide() {
   )
 }
 
+/* ---------- profiles: who is playing, and what the game remembers ---------- */
+const KIND_LABEL: Record<ProfileKind, string> = {
+  student: txt('CLASSMATE'),
+  educator: txt('EDUCATOR'),
+}
+
+const PERR_LABEL: Record<ProfileError, string> = {
+  NAME_EMPTY: txt('Type a name for this profile.'),
+  NAME_SHORT: txt('A name needs at least two characters.'),
+  NAME_LONG: txt('Keep the name short — it has to fit on a card.'),
+  NAME_DUP: txt('Someone on this device already has that name.'),
+  NAME_LIMIT: txt('This device is full. Delete a profile first.'),
+}
+
+/** what a question id in a tally actually says, from either bank */
+function questionLabel(id: string, packScope: string): string {
+  const built = QUESTIONS.find((q) => q.id === id)
+  if (built) return built.q
+  const own = loadClassroom(packScope).questions.find((q) => q.id === id)
+  if (own) return own.q
+  return id
+}
+
+const AvatarChip = ({ name, kind, size = 40 }: { name: string; kind: ProfileKind; size?: number }) => (
+  <span
+    className="font-display inline-flex shrink-0 items-center justify-center rounded-full"
+    style={{
+      width: size,
+      height: size,
+      fontSize: size * 0.4,
+      color: kind === 'educator' ? '#04331c' : '#003340',
+      background: kind === 'educator' ? '#3dff8a' : '#26e5ff',
+      boxShadow: `0 0 14px ${kind === 'educator' ? 'rgba(61,255,138,0.45)' : 'rgba(38,229,255,0.45)'}`,
+    }}
+  >
+    {initialsOf(name)}
+  </span>
+)
+
+function StatCell({ label, value, color = '#ffd23f' }: { label: string; value: string | number; color?: string }) {
+  return (
+    <div className="panel flex-1 rounded-xl p-3 text-center">
+      <div className="text-[9px] font-extrabold tracking-widest text-white/45">{label}</div>
+      <div className="font-display text-2xl leading-tight" style={{ color }}>
+        {value}
+      </div>
+    </div>
+  )
+}
+
+/** the list of questions a player keeps missing — the teacher's re-teach list */
+function MissedList({ profile, pack }: { profile: Profile; pack: string }) {
+  const rows = topMissed(profile, (id) => questionLabel(id, pack), 3)
+  if (!rows.length)
+    return <p className="text-[11px] font-bold text-white/45">{txt('No wrong answers recorded yet.')}</p>
+  return (
+    <ul className="flex flex-col gap-1">
+      {rows.map((r) => (
+        <li key={r.id} className="flex items-start gap-2 text-[11px] font-bold leading-snug text-white/75">
+          <span className="font-display shrink-0 rounded bg-[#2a0710] px-1.5 py-0.5 text-[10px] text-[#ff8f9b]">
+            {r.fail}
+          </span>
+          <span className="min-w-0 flex-1">{r.text}</span>
+          <span className="shrink-0 text-[10px] text-white/35">
+            {txt('of')} {r.asked}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function RosterScreen({
+  roster,
+  applyRoster,
+  onDone,
+}: {
+  roster: Roster
+  applyRoster: (r: Roster) => void
+  onDone: () => void
+}) {
+  const [form, setForm] = useState<{ mode: 'add' | 'edit'; id: string; name: string; kind: ProfileKind; teacher: string } | null>(null)
+  const [errors, setErrors] = useState<ProfileError[]>([])
+  const [confirmId, setConfirmId] = useState('')
+  const [notice, setNotice] = useState('')
+  const teachers = educatorsOf(roster)
+
+  const blank = { mode: 'add' as const, id: '', name: '', kind: 'student' as ProfileKind, teacher: '' }
+  const close = () => {
+    setForm(null)
+    setErrors([])
+  }
+  const submit = () => {
+    if (!form) return
+    const teacher = form.kind === 'student' ? form.teacher : ''
+    if (form.mode === 'add') {
+      const res = addProfile(roster, form.name, form.kind)
+      if (res.errors.length) return setErrors(res.errors)
+      applyRoster(teacher ? setTeacher(res.roster, activeProfile(res.roster).id, teacher) : res.roster)
+    } else {
+      const res = renameProfile(roster, form.id, form.name)
+      if (res.errors.length) return setErrors(res.errors)
+      let next = setKind(res.roster, form.id, form.kind)
+      if (form.kind === 'student') next = setTeacher(next, form.id, teacher)
+      applyRoster(next)
+    }
+    sfx.secure()
+    close()
+  }
+  const choose = (p: Profile) => {
+    applyRoster(setActive(roster, p.id))
+    sfx.click()
+    onDone()
+  }
+  const del = (id: string) => {
+    if (confirmId !== id) return setConfirmId(id)
+    setConfirmId('')
+    const res = removeProfile(roster, id)
+    if (res.error) setNotice(txt('The last profile cannot be deleted — someone has to be playing.'))
+    else applyRoster(res.roster)
+    sfx.leak()
+  }
+  const liveErrors = form ? nameErrors(form.name, roster.profiles, form.id) : []
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#04061a]">
+      <Backdrop />
+      <div className="relative z-10 flex h-full flex-col items-center gap-3 overflow-y-auto px-4 py-4">
+        <div className="text-center">
+          <h2 className="font-display text-2xl text-[#26e5ff] text-glow-cyan sm:text-3xl">{txt('WHO IS PLAYING?')}</h2>
+          <p className="mx-auto mt-1 max-w-md text-[11px] font-bold leading-snug text-white/60">
+            {txt('Each profile keeps its own best score, opened missions and the questions it still gets wrong. Nothing is shared and nothing leaves this device.')}
+          </p>
+        </div>
+
+        <div className="flex w-full max-w-2xl flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] font-extrabold tracking-widest text-white/45">
+            {roster.profiles.length}/{MAX_PROFILES}
+          </span>
+          <button
+            onClick={() => {
+              setForm(blank)
+              setErrors([])
+              sfx.click()
+            }}
+            className="btn-game rounded-lg bg-[#ffd23f] px-3 py-1 text-[11px] font-extrabold text-[#3d2a00]"
+          >
+            {txt('NEW PROFILE')}
+          </button>
+        </div>
+
+        <div className="flex w-full max-w-2xl flex-col gap-2">
+          {roster.profiles.map((p) => {
+            const isMe = p.id === roster.activeId
+            const teacher = teachers.find((t) => t.id === p.teacher)
+            const packSize = p.kind === 'educator' ? loadClassroom(p.id).questions.length : 0
+            return (
+              <div
+                key={p.id}
+                className="panel flex items-start gap-3 rounded-xl p-3"
+                style={isMe ? { borderColor: 'rgba(255,210,63,0.75)' } : undefined}
+              >
+                <AvatarChip name={p.name} kind={p.kind} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-display truncate text-[15px] text-white">{p.name || txt('PLAYER')}</span>
+                    <span className="rounded bg-[#0a1233] px-1.5 py-0.5 text-[9px] font-extrabold tracking-widest text-[#a8ecff]">
+                      {KIND_LABEL[p.kind]}
+                    </span>
+                    {isMe && (
+                      <span className="rounded bg-[#3d2a00] px-1.5 py-0.5 text-[9px] font-extrabold tracking-widest text-[#ffd23f]">
+                        {txt('PLAYING NOW')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 text-[10px] font-bold text-white/55">
+                    {txt('BEST')} {p.hi} · {txt('MISSIONS')} {p.unlocked}/{MISSIONS_MAX} · {txt('RUNS')} {p.runs}
+                    {p.kind === 'student' && ` · ${txt('TEACHER')}: ${teacher ? teacher.name || txt('MY CLASS') : txt('AUTO')}`}
+                    {p.kind === 'educator' && ` · ${packSize} ${txt('QUESTIONS')}`}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <button onClick={() => choose(p)} className="btn-game rounded-lg bg-[#26e5ff] px-3 py-1 text-[11px] font-extrabold text-[#003340]">
+                    {isMe ? txt('STAY') : txt('SWITCH')}
+                  </button>
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => {
+                        setForm({ mode: 'edit', id: p.id, name: p.name, kind: p.kind, teacher: p.teacher })
+                        setErrors([])
+                        sfx.click()
+                      }}
+                      className="btn-game rounded bg-[#1a2450] px-2 py-0.5 text-[10px] font-extrabold text-white/80"
+                    >
+                      {txt('EDIT')}
+                    </button>
+                    <button
+                      onClick={() => del(p.id)}
+                      className="btn-game rounded px-2 py-0.5 text-[10px] font-extrabold"
+                      style={{ background: confirmId === p.id ? '#ff4d5e' : '#2a0710', color: confirmId === p.id ? '#280409' : '#ff8f9b' }}
+                    >
+                      {confirmId === p.id ? txt('CONFIRM') : txt('DELETE')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {notice && <p className="text-[11px] font-extrabold text-[#ff8f9b]">{notice}</p>}
+
+        {form && (
+          <div className="panel w-full max-w-2xl rounded-xl p-3">
+            <div className="mb-2 font-display text-sm text-[#ffd23f]">{form.mode === 'add' ? txt('NEW PROFILE') : txt('EDIT PROFILE')}</div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <div>
+                <div className="text-[9px] font-extrabold tracking-widest text-[#26e5ff]">{txt('NAME')}</div>
+                <input
+                  value={form.name}
+                  maxLength={NAME_MAX}
+                  onChange={(e) => {
+                    setForm({ ...form, name: e.target.value })
+                    if (errors.length) setErrors([])
+                  }}
+                  placeholder={txt('Maria K. or 5B Class')}
+                  className="mt-1 w-full rounded-lg bg-[#0d1440] px-2.5 py-1.5 text-[12px] font-bold text-white/90 outline-none"
+                  style={{ border: '1.5px solid rgba(38,229,255,0.28)' }}
+                />
+                <div className="mt-1 text-[10px] font-bold text-white/35">
+                  {form.name.trim().length < NAME_MIN ? txt('at least two characters') : `${NAME_MAX - form.name.length} ${txt('characters left')}`}
+                </div>
+              </div>
+              <div>
+                <div className="text-[9px] font-extrabold tracking-widest text-[#26e5ff]">{txt('THIS PROFILE IS')}</div>
+                <div className="mt-1 flex gap-1.5">
+                  {(['student', 'educator'] as ProfileKind[]).map((k) => (
+                    <button
+                      key={k}
+                      onClick={() => setForm({ ...form, kind: k, teacher: k === 'educator' ? '' : form.teacher })}
+                      className={cn(
+                        'btn-game flex-1 rounded-lg px-2 py-1 text-[11px] font-extrabold',
+                        form.kind === k ? (k === 'educator' ? 'bg-[#3dff8a] text-[#04331c]' : 'bg-[#26e5ff] text-[#003340]') : 'bg-[#0d1440] text-white/50'
+                      )}
+                    >
+                      {KIND_LABEL[k]}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1 text-[10px] font-bold leading-snug text-white/45">
+                  {form.kind === 'educator' ? txt('An educator writes the questions and sees how the class answered.') : txt('A classmate plays, scores and gets drilled on what they miss.')}
+                </p>
+              </div>
+              {form.kind === 'student' && teachers.length > 0 && (
+                <div className="sm:col-span-2">
+                  <div className="text-[9px] font-extrabold tracking-widest text-[#26e5ff]">{txt('WHOSE CLASS PACK ASKS THEM')}</div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    <button
+                      onClick={() => setForm({ ...form, teacher: '' })}
+                      className={cn('btn-game rounded-lg px-2.5 py-1 text-[11px] font-extrabold', !form.teacher ? 'bg-[#0a1233] text-[#a8ecff]' : 'bg-[#0d1440] text-white/45')}
+                    >
+                      {txt('AUTOMATIC')}
+                    </button>
+                    {teachers.map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => setForm({ ...form, teacher: t.id })}
+                        className={cn(
+                          'btn-game rounded-lg px-2.5 py-1 text-[11px] font-extrabold',
+                          form.teacher === t.id ? 'bg-[#3dff8a] text-[#04331c]' : 'bg-[#0d1440] text-white/60'
+                        )}
+                      >
+                        {t.name || txt('MY CLASS')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            {(errors.length > 0 || liveErrors.length > 0) && (
+              <ul className="mt-2 flex flex-col gap-1 rounded-lg bg-[#2a0710] px-2.5 py-2" style={{ border: '1.5px solid rgba(255,77,94,0.5)' }}>
+                {[...new Set([...errors, ...liveErrors])].map((e) => (
+                  <li key={e} className="text-[11px] font-bold text-[#ff8f9b]">
+                    {PERR_LABEL[e]}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-2.5 flex gap-2">
+              <button onClick={submit} className="btn-game rounded-lg bg-[#3dff8a] px-4 py-1.5 text-[12px] font-extrabold text-[#04331c]">
+                {form.mode === 'add' ? txt('CREATE PROFILE') : txt('SAVE CHANGES')}
+              </button>
+              <button
+                onClick={close}
+                className="btn-game rounded-lg bg-[#0d1440] px-4 py-1.5 text-[12px] font-extrabold text-white/70"
+                style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}
+              >
+                {txt('CANCEL')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <button onClick={onDone} className="btn-game mb-1 rounded-xl bg-[#26e5ff] px-6 py-2 text-[#003340]">
+          {txt('BACK')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/* ---------- classroom mode: an educator writes the questions ---------- */
+const CAT_LABEL: Record<ScnCat, string> = {
+  phish: txt('Phishing'),
+  privacy: txt('Privacy'),
+  bully: txt('Cyberbullying'),
+  biometric: txt('Photos & apps'),
+  network: txt('Public Wi-Fi'),
+  auth: txt('Passwords & 2FA'),
+}
+
+/** validators return codes, the screen translates them */
+const ERR_LABEL: Record<DraftError, string> = {
+  Q_SHORT: txt('Write the whole question — at least a few words.'),
+  Q_LONG: txt('Too long to read while a ghost closes in. Shorten it.'),
+  OPT_COUNT: txt('Give three or four choices.'),
+  OPT_EMPTY: txt('Every choice needs words.'),
+  OPT_DUP: txt('Two choices say exactly the same thing.'),
+  CORRECT_RANGE: txt('Tick the one answer a player should tap.'),
+  CAT_NONE: txt('Pick at least one threat that should ask it.'),
+  TOPIC_SHORT: txt('Name the topic — it heads the answer card.'),
+  WHY_SHORT: txt('Add the reason the player reads after answering.'),
+  DUPLICATE: txt('That question is already in the pack.'),
+  LIMIT: txt('The pack is full — that is the limit for one class pack.'),
+}
+
+const PACK_ERR: Record<string, string> = {
+  BAD_JSON: txt('That is not valid JSON.'),
+  NOT_A_PACK: txt('No question list in there.'),
+  EMPTY: txt('Nothing in that pack could be used.'),
+}
+
+const clsInput = 'w-full rounded-lg bg-[#0d1440] px-2.5 py-1.5 text-[12px] font-bold leading-snug text-white/90 outline-none'
+const clsBorderStyle = { border: '1.5px solid rgba(38,229,255,0.28)' }
+const clsLabel = 'text-[9px] font-extrabold tracking-widest text-[#26e5ff]'
+
+/**
+ * A classmate may look at the pack they are being asked from, never edit it: the
+ * questions are the teacher's, and so is the marking. Read-only by design.
+ */
+function ClassmatePackView({
+  profile,
+  packSlot,
+  onBack,
+  onSwitch,
+}: {
+  profile: Profile
+  packSlot: string
+  onBack: () => void
+  onSwitch: () => void
+}) {
+  const cls = loadClassroom(packSlot)
+  const owner = packSlot ? profileById(loadRoster(), packSlot) : null
+  const rows = cls.questions
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#04061a]">
+      <Backdrop />
+      <div className="relative z-10 flex h-full flex-col items-center gap-3 overflow-y-auto px-4 py-4">
+        <div className="text-center">
+          <h2 className="font-display text-2xl text-[#3dff8a] text-glow-cyan sm:text-3xl">{txt('MY TEACHER’S QUESTIONS')}</h2>
+          <p className="mx-auto mt-1 max-w-md text-[11px] font-bold leading-snug text-white/60">
+            {txt('These are the questions your teacher wrote for you. Only an educator profile can change them.')}
+          </p>
+        </div>
+
+        <div className="panel flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2">
+          <span className="text-[11px] font-bold text-white/70">
+            {rows.length} {txt('QUESTIONS')} · {cls.mode === 'only' ? txt('Only your teacher’s questions are asked.') : txt('This pack is mixed with the game’s own questions.')}
+          </span>
+          <span className="flex items-center gap-2">
+            {owner && <AvatarChip name={owner.name} kind="educator" size={26} />}
+            <span className="text-[10px] font-extrabold tracking-widest text-white/45">{owner?.name || txt('MY CLASS')}</span>
+          </span>
+        </div>
+
+        {rows.length === 0 ? (
+          <div className="panel w-full max-w-2xl rounded-xl p-4 text-center">
+            <p className="text-[12px] font-bold leading-snug text-white/60">
+              {txt('Your teacher has not written a question yet, so the game asks its own.')}
+            </p>
+          </div>
+        ) : (
+          <ul className="flex w-full max-w-2xl flex-col gap-2">
+            {rows.map((q) => (
+              <li key={q.id} className="panel rounded-xl p-3">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-display min-w-0 flex-1 text-[13px] leading-snug text-white">{q.q}</span>
+                  <span className="rounded bg-[#0a1233] px-1.5 py-0.5 text-[9px] font-extrabold tracking-widest text-[#a8ecff]">{q.topic}</span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {q.options.map((o, i) => (
+                    <span
+                      key={i}
+                      className={cn(
+                        'rounded-md px-2 py-0.5 text-[10px] font-bold',
+                        i === q.correct ? 'bg-[#062a16] text-[#3dff8a]' : 'bg-[#0d1440] text-white/45'
+                      )}
+                    >
+                      {o}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-1.5 flex items-center gap-2 text-[10px] font-bold text-white/50">
+                  <span>
+                    {profile.q.seen[q.id] ?? 0} {txt('asked')}
+                  </span>
+                  <span style={{ color: (profile.q.fail[q.id] ?? 0) > 0 ? '#ff8f9b' : undefined }}>
+                    {profile.q.fail[q.id] ?? 0} {txt('missed')}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="flex w-full max-w-2xl flex-wrap items-center justify-between gap-2">
+          <button
+            onClick={onSwitch}
+            className="btn-game rounded-lg bg-[#0d1440] px-3 py-1.5 text-[11px] font-extrabold text-white/70"
+            style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}
+          >
+            {txt('SWITCH PROFILE')}</button>
+          <button onClick={onBack} className="btn-game rounded-xl bg-[#26e5ff] px-6 py-2 text-[#003340]">
+            {txt('BACK')}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The editor is always bound to one pack slot: the active educator's own, or the
+ * teacher a classmate is linked to (so a teacher can also see what their pack is
+ * doing to a pupil). `pack` is that slot, `roster` supplies the class.
+ */
+function ClassroomScreen({
+  profile,
+  packSlot,
+  roster,
+  onBack,
+  onSwitch,
+}: {
+  profile: Profile
+  packSlot: string
+  roster: Roster
+  onBack: () => void
+  onSwitch: () => void
+}) {
+  const owner = roster.profiles.find((p) => p.id === packSlot && p.kind === 'educator') ?? null
+  // one educator's class, ranked by who needs the most help — computed once
+  const report = owner ? classReport(roster, owner.id, (id) => questionLabel(id, packSlot)) : []
+  const [cls, setCls] = useState<Classroom>(() => loadClassroom(packSlot))
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [errors, setErrors] = useState<DraftError[]>([])
+  const [pack, setPack] = useState('')
+  const [packMsg, setPackMsg] = useState('')
+  const [notice, setNotice] = useState('')
+  const [packBad, setPackBad] = useState(false)
+  const [packOpen, setPackOpen] = useState(false)
+  const [armed, setArmed] = useState(false)
+  const packRef = useRef<HTMLTextAreaElement | null>(null)
+  const tally = profile.q
+  const asked = (id: string) => tally.seen[id] ?? 0
+  const missed = (id: string) => tally.fail[id] ?? 0
+  const ghosts = orphanCount(tally.seen)
+
+  const patch = (p: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...p } : d))
+  const setOpt = (i: number, v: string) => draft && patch({ options: draft.options.map((o, k) => (k === i ? v : o)) })
+  const toggleCat = (c: ScnCat) =>
+    draft && patch({ cats: draft.cats.includes(c) ? draft.cats.filter((x) => x !== c) : [...draft.cats, c] })
+
+  const commit = () => {
+    if (!draft) return
+    const res = upsertDraft(draft)
+    if (res.errors.length) {
+      setErrors(res.errors)
+      sfx.doorBad()
+      return
+    }
+    setCls(res.state)
+    setDraft(null)
+    setErrors([])
+    sfx.secure()
+  }
+  const del = (id: string) => {
+    setCls(removeQuestion(id))
+    if (draft?.id === id) {
+      setDraft(null)
+      setErrors([])
+    }
+    sfx.click()
+  }
+  const changeMode = (m: 'blend' | 'only') => {
+    setCls(setMode(m))
+    sfx.click()
+  }
+  const wipe = () => {
+    if (!armed) {
+      setArmed(true)
+      return
+    }
+    setArmed(false)
+    setCls(clearQuestions())
+    setDraft(null)
+    setErrors([])
+    setPack('')
+    setPackBad(false)
+    setPackMsg(txt('The pack is empty. The game asks its own questions again.'))
+    sfx.leak()
+  }
+  const showPack = (text: string, msg: string, bad: boolean) => {
+    setPackOpen(true)
+    setPack(text)
+    setPackMsg(msg)
+    setPackBad(bad)
+  }
+  const exportPackHere = () => showPack(exportPack(cls), txt('Copy this text to move the pack to another device or print it.'), false)
+  const copyPack = () => {
+    // the selection is the fallback that always works, so select first and only
+    // claim "copied" once the promise actually resolves
+    const el = packRef.current
+    el?.select()
+    const manual = () => setPackMsg(txt('Selected — press copy now.'))
+    try {
+      navigator.clipboard?.writeText(pack).then(() => setPackMsg(txt('Copied to the clipboard.')), manual) ?? manual()
+    } catch {
+      manual()
+    }
+  }
+  const importPackHere = (replace: boolean) => {
+    const res = mergePack(pack, replace)
+    if (res.error) {
+      setPackBad(true)
+      setPackMsg(PACK_ERR[res.error] ?? txt('That is not a class pack.'))
+      sfx.leak()
+      return
+    }
+    setCls(res.state)
+    setPackBad(false)
+    setPackMsg(
+      `${txt('Loaded')} ${res.questions.length}${res.skipped ? ` · ${txt('skipped')} ${res.skipped}` : ''}.`
+    )
+    setPack('')
+    sfx.power()
+  }
+
+  if (profile.kind !== 'educator') {
+    return <ClassmatePackView profile={profile} packSlot={packSlot} onBack={onBack} onSwitch={onSwitch} />
+  }
+
+  const list = cls.questions
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#04061a]">
+      <Backdrop />
+      <div className="relative z-10 flex h-full flex-col items-center gap-3 overflow-y-auto px-4 py-4">
+        <div className="text-center">
+          <h2 className="font-display text-2xl text-[#3dff8a] text-glow-cyan sm:text-3xl">{txt('CLASSROOM MODE')}</h2>
+          <p className="mx-auto mt-1 max-w-md text-[11px] font-bold leading-snug text-white/60">
+            {txt('Write the questions your class must answer. A threat asks one of them the moment it catches a player.')}
+          </p>
+        </div>
+
+        {/* how this pack is going: the same tally the engine drills from */}
+        {owner && (
+          <div className="panel w-full max-w-2xl rounded-xl p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-display text-sm text-[#ff3fa4]">{txt('CLASS REPORT')}</span>
+              <span className="text-[10px] font-bold text-white/40">
+                {owner.name || txt('MY CLASS')} · {report.length} {txt('classmates')}
+              </span>
+            </div>
+            {report.length === 0 ? (
+              <p className="text-[11px] font-bold leading-snug text-white/55">
+                {txt('No classmates are linked to this profile yet. Add one on the roster screen and their scores and misses show up here.')}
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {report.map((row) => (
+                  <li key={row.id} className="rounded-lg bg-[#0d1440] px-2.5 py-2">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                      <span className="font-display text-[12px] text-white">{row.name || txt('PLAYER')}</span>
+                      <span className="text-[10px] font-bold text-white/55">
+                        {txt('BEST')} {row.hi} · {txt('MISSIONS')} {row.unlocked}/{MISSIONS_MAX} · {txt('RUNS')} {row.runs}
+                      </span>
+                      <span className="ml-auto text-[10px] font-extrabold" style={{ color: row.missed > row.asked / 3 ? '#ff8f9b' : '#3dff8a' }}>
+                        {row.missed} {txt('missed')} / {row.asked} {txt('asked')}
+                      </span>
+                    </div>
+                    {row.top.length > 0 && (
+                      <div className="mt-1 flex flex-col gap-0.5">
+                        {row.top.map((t) => (
+                          <p key={t.id} className="truncate text-[10px] font-bold text-white/50">
+                            <span className="text-[#ff8f9b]">{t.fail}×</span> {t.text}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-1.5 text-[10px] font-bold leading-snug text-white/35">
+              {txt('Ranked by who needs the most help. Numbers come from runs finished on this device.')}
+            </p>
+          </div>
+        )}
+
+        {/* what the engine should draw from */}
+        <div className="panel w-full max-w-2xl rounded-xl p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={clsLabel}>{txt('WHICH QUESTIONS GET ASKED')}</span>
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => changeMode('blend')}
+                className={cn(
+                  'btn-game rounded-lg px-2.5 py-1 text-[11px] font-extrabold',
+                  cls.mode === 'blend' ? 'bg-[#26e5ff] text-[#003340]' : 'bg-[#0d1440] text-white/60'
+                )}
+              >
+                {txt('MIX WITH THE GAME')}
+              </button>
+              <button
+                onClick={() => changeMode('only')}
+                className={cn(
+                  'btn-game rounded-lg px-2.5 py-1 text-[11px] font-extrabold',
+                  cls.mode === 'only' ? 'bg-[#3dff8a] text-[#04331c]' : 'bg-[#0d1440] text-white/60'
+                )}
+              >
+                {txt('MY QUESTIONS ONLY')}
+              </button>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[10.5px] font-bold leading-snug text-white/50">
+            {txt('The game keeps re-asking whatever a player gets wrong, so a small pack drills itself. Changes apply at the next catch — no restart.')}
+          </p>
+        </div>
+
+        {/* the pack */}
+        <div className="panel w-full max-w-2xl rounded-xl p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="font-display text-sm text-[#ffd23f]">
+              {txt('YOUR QUESTIONS')} <span className="text-[11px] text-white/45">{list.length}/{MAX_QUESTIONS}</span>
+            </span>
+            {notice && <span className="text-[10.5px] font-extrabold text-[#3dff8a]">{notice}</span>}
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => {
+                  setDraft(emptyDraft())
+                  setErrors([])
+                  sfx.click()
+                }}
+                className="btn-game rounded-lg bg-[#ffd23f] px-3 py-1 text-[11px] font-extrabold text-[#3d2a00]"
+              >
+                {txt('NEW QUESTION')}
+              </button>
+              {list.length > 0 && (
+                <button
+                  onClick={exportPackHere}
+                  className="btn-game rounded-lg bg-[#0d1440] px-3 py-1 text-[11px] font-extrabold text-white/70"
+                  style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}
+                >
+                  {txt('EXPORT')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!draft && list.length === 0 && (
+            <div className="rounded-lg bg-[#0d1440] px-3 py-2">
+              <p className="text-[11.5px] font-bold leading-snug text-white/60">
+                {txt('Nothing here yet — add the first question and it goes straight into the maze.')}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  onClick={() => {
+                    setDraft(exampleDraft())
+                    setErrors([])
+                    sfx.click()
+                  }}
+                  className="btn-game rounded-lg bg-[#26e5ff] px-3 py-1 text-[11px] font-extrabold text-[#003340]"
+                >
+                  {txt('START FROM AN EXAMPLE')}
+                </button>
+                <button
+                  onClick={() => {
+                    const r = seedFromBank()
+                    setCls(r.state)
+                    setNotice(
+                      r.added
+                        ? txt('The game’s own questions are in your pack now — edit or delete any of them.')
+                        : txt('Your pack already holds every question the game asks.')
+                    )
+                    sfx.power()
+                  }}
+                  className="btn-game rounded-lg bg-[#0a1233] px-3 py-1 text-[11px] font-extrabold text-white/70"
+                  style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}
+                >
+                  {txt('COPY THE GAME’S QUESTIONS')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!draft && list.length > 0 && (
+            <ul className="flex flex-col gap-2">
+              {list.map((q, i) => (
+                <li key={q.id} className="rounded-lg bg-[#0d1440] p-2.5" style={{ border: '1.5px solid rgba(38,229,255,0.18)' }}>
+                  <div className="flex items-start gap-2">
+                    <span className="font-display mt-0.5 shrink-0 text-[11px] text-[#26e5ff]">{i + 1}</span>
+                    <span className="min-w-0 flex-1 text-[12px] font-extrabold leading-snug text-white">{q.q}</span>
+                    <button onClick={() => { setDraft(draftOf(q)); setErrors([]); sfx.click() }} className="btn-game shrink-0 rounded bg-[#1a2450] px-2 py-0.5 text-[10px] font-extrabold text-white/80">
+                      {txt('EDIT')}
+                    </button>
+                    <button onClick={() => del(q.id)} className="btn-game shrink-0 rounded bg-[#2a0710] px-2 py-0.5 text-[10px] font-extrabold text-[#ff8f9b]">
+                      {txt('DELETE')}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1 pl-5">
+                    {q.options.map((o, k) => (
+                      <span
+                        key={k}
+                        className={cn(
+                          'rounded px-1.5 py-0.5 text-[10px] font-bold',
+                          k === q.correct ? 'bg-[#062a16] text-[#3dff8a]' : 'bg-white/5 text-white/55'
+                        )}
+                      >
+                        {k === q.correct ? '✓ ' : ''}
+                        {o}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-[9.5px] font-extrabold tracking-wider text-white/40">
+                    <span className="rounded bg-[#0a1233] px-1.5 py-0.5 text-[#a8ecff]">{q.topic}</span>
+                    {q.cats.map((c) => (
+                      <span key={c} className="rounded bg-[#0a1233] px-1.5 py-0.5">
+                        {CAT_LABEL[c]}
+                      </span>
+                    ))}
+                    <span>
+                      {txt('ASKED')} {asked(q.id)} · {txt('MISSED')} {missed(q.id)}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {draft && (
+            <div className="flex flex-col gap-2.5 rounded-lg bg-[#0a1233] p-3" style={{ border: '1.5px solid rgba(255,210,63,0.3)' }}>
+              <div>
+                <div className={clsLabel}>{txt('THE QUESTION')}</div>
+                <textarea
+                  rows={2}
+                  value={draft.q}
+                  maxLength={LIMITS.q}
+                  onChange={(e) => patch({ q: e.target.value })}
+                  className={cn(clsInput, 'mt-1 resize-none')}
+                  style={clsBorderStyle}
+                  placeholder={txt('A stranger asks for your school name. What do you say?')}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={clsLabel}>{txt('CHOICES — TICK THE RIGHT ONE')}</span>
+                  {draft.options.length < MAX_OPTIONS && (
+                    <button onClick={() => patch({ options: [...draft.options, ''] })} className="btn-game rounded bg-[#0d1440] px-2 py-0.5 text-[10px] font-extrabold text-white/60">
+                      {txt('+ ADD A 4TH')}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-col gap-1.5">
+                  {draft.options.map((o, i) => (
+                    <div key={i} className="flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="cls-correct"
+                        checked={draft.correct === i}
+                        onChange={() => patch({ correct: i })}
+                        className="h-4 w-4 shrink-0 accent-[#3dff8a]"
+                        aria-label={txt('Right answer')}
+                      />
+                      <input
+                        value={o}
+                        maxLength={LIMITS.option}
+                        onChange={(e) => setOpt(i, e.target.value)}
+                        className={clsInput}
+                        style={draft.correct === i ? { border: '1.5px solid rgba(61,255,138,0.6)' } : clsBorderStyle}
+                      />
+                      {draft.options.length > MIN_OPTIONS && (
+                        <button
+                          onClick={() => patch({ options: draft.options.filter((_, k) => k !== i), correct: Math.min(draft.correct, draft.options.length - 2) })}
+                          className="btn-game shrink-0 rounded bg-[#2a0710] px-1.5 py-1 text-[10px] font-extrabold text-[#ff8f9b]"
+                          aria-label={txt('Remove this choice')}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div>
+                  <div className={clsLabel}>{txt('TOPIC')}</div>
+                  <input
+                    value={draft.topic}
+                    maxLength={LIMITS.topic}
+                    onChange={(e) => patch({ topic: e.target.value })}
+                    className={cn(clsInput, 'mt-1')}
+                    style={clsBorderStyle}
+                    placeholder={txt('Stranger danger')}
+                  />
+                </div>
+                <div>
+                  <div className={clsLabel}>{txt('WHO SHOULD ASK IT')}</div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {ALL_CATS.map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => toggleCat(c)}
+                        className={cn(
+                          'btn-game rounded px-2 py-1 text-[10px] font-extrabold',
+                          draft.cats.includes(c) ? 'bg-[#26e5ff] text-[#003340]' : 'bg-[#0d1440] text-white/50'
+                        )}
+                      >
+                        {CAT_LABEL[c]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div className={clsLabel}>{txt('WHAT THE PLAYER LEARNS AFTERWARDS')}</div>
+                <textarea
+                  rows={2}
+                  value={draft.why}
+                  maxLength={LIMITS.why}
+                  onChange={(e) => patch({ why: e.target.value })}
+                  className={cn(clsInput, 'mt-1 resize-none')}
+                  style={clsBorderStyle}
+                  placeholder={txt('Your school name is a key to where you are — never trade it for a gift.')}
+                />
+              </div>
+              {errors.length > 0 && (
+                <ul className="flex flex-col gap-1 rounded-lg bg-[#2a0710] px-2.5 py-2" style={{ border: '1.5px solid rgba(255,77,94,0.5)' }}>
+                  {errors.map((e) => (
+                    <li key={e} className="text-[11px] font-bold text-[#ff8f9b]">
+                      {ERR_LABEL[e]}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex gap-2">
+                <button onClick={commit} className="btn-game rounded-lg bg-[#3dff8a] px-4 py-1.5 text-[12px] font-extrabold text-[#04331c]">
+                  {draft.id ? txt('SAVE CHANGES') : txt('ADD TO PACK')}
+                </button>
+                <button onClick={() => { setDraft(null); setErrors([]); sfx.click() }} className="btn-game rounded-lg bg-[#0d1440] px-4 py-1.5 text-[12px] font-extrabold text-white/70" style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}>
+                  {txt('CANCEL')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {ghosts > 0 && (
+            <p className="mt-2 text-[10px] font-bold text-white/35">
+              {txt('Deleted questions still count in the tally on this device.')}
+            </p>
+          )}
+        </div>
+
+        {/* import / export */}
+        <div className="panel w-full max-w-2xl rounded-xl p-3">
+          <button
+            onClick={() => { setPackOpen(!packOpen); sfx.click() }}
+            className="flex w-full items-center justify-between gap-2 text-left"
+          >
+            <span className="font-display text-sm text-[#35e0ff]">{txt('CLASS PACK FILE')}</span>
+            <span className="text-[10px] font-extrabold tracking-widest text-white/40">{packOpen ? txt('HIDE') : txt('SHOW')}</span>
+          </button>
+          {packOpen && (
+            <div className="mt-2 flex flex-col gap-2">
+              <p className="text-[10.5px] font-bold leading-snug text-white/50">
+                {txt('Paste a pack here to load it, or export yours to send it to a colleague.')}
+              </p>
+              <textarea
+                ref={packRef}
+                rows={5}
+                value={pack}
+                onChange={(e) => setPack(e.target.value)}
+                className="w-full resize-y rounded-lg bg-[#0d1440] px-2.5 py-1.5 font-mono text-[10px] leading-snug text-white/80 outline-none"
+                style={clsBorderStyle}
+                placeholder='{ "questions": [ … ] }'
+              />
+              <div className="flex flex-wrap gap-1.5">
+                <button onClick={() => importPackHere(false)} className="btn-game rounded-lg bg-[#26e5ff] px-3 py-1 text-[11px] font-extrabold text-[#003340]">
+                  {txt('ADD TO PACK')}
+                </button>
+                <button onClick={() => importPackHere(true)} className="btn-game rounded-lg bg-[#0d1440] px-3 py-1 text-[11px] font-extrabold text-white/70" style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}>
+                  {txt('REPLACE PACK')}
+                </button>
+                <button onClick={copyPack} className="btn-game rounded-lg bg-[#0d1440] px-3 py-1 text-[11px] font-extrabold text-white/70" style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}>
+                  {txt('COPY')}
+                </button>
+                {list.length > 0 && (
+                  <button onClick={wipe} className="btn-game rounded-lg px-3 py-1 text-[11px] font-extrabold" style={{ background: armed ? '#ff4d5e' : '#2a0710', color: armed ? '#280409' : '#ff8f9b' }}>
+                    {armed ? txt('TAP AGAIN TO CLEAR') : txt('CLEAR EVERYTHING')}
+                  </button>
+                )}
+              </div>
+              {packMsg && (
+                <p className="text-[11px] font-bold" style={{ color: packBad ? '#ff8f9b' : '#3dff8a' }}>
+                  {packMsg}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <button onClick={onBack} className="btn-game mb-1 rounded-xl bg-[#26e5ff] px-6 py-2 text-[#003340]">
+          {txt('BACK')}</button>
+      </div>
+    </div>
+  )
+}
+
 /* ---------- bait & switch: spot-the-tracker puzzle ---------- */
 function LootIcon({ i }: { i: number }) {
   const v = i % 7
@@ -254,8 +1239,7 @@ function LootIcon({ i }: { i: number }) {
         <>
           <circle cx="12" cy="12" r="9" fill="#ffd23f" stroke="#b8860b" strokeWidth="1.5" />
           <text x="12" y="16" textAnchor="middle" fontSize="10" fontWeight="900" fill="#7a5200">
-            R
-          </text>
+            {txt('R')}</text>
         </>
       )}
       {v === 1 && (
@@ -303,16 +1287,24 @@ function TrackerIcon() {
     </svg>
   )
 }
-function BaitPuzzle({ tracker, onPick }: { tracker: number; onPick: (i: number) => void }) {
+function BaitPuzzle({
+  tracker,
+  left,
+  onPick,
+}: {
+  tracker: number
+  left: number
+  onPick: (i: number) => void
+}) {
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04061a]/70 p-4">
       <div className="panel anim-pop w-full max-w-[300px] rounded-2xl p-4 text-center" style={{ borderColor: '#ff3fa4' }}>
-        <div className="font-display text-xl text-[#ffd23f] text-glow-yellow">SPOT THE TRACKER!</div>
+        <div className="font-display text-xl text-[#ffd23f] text-glow-yellow">{txt('SPOT THE TRACKER!')}</div>
         <div className="mt-1 text-[11px] font-extrabold text-white/70">
-          One icon is a hidden tracker — tap it before the 5 seconds run out!
-        </div>
+          {txt('One icon is a hidden tracker — tap it before the timer runs out!')}</div>
         <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-[#0d1440]">
-          <div className="h-full rounded-full bg-[#ff4d5e]" style={{ animation: 'baitCount 5s linear forwards' }} />
+          {/* driven by the real countdown, so the bar can never lie about the window */}
+          <div className="h-full rounded-full bg-[#ff4d5e]" style={{ width: `${Math.max(0, Math.min(1, left / BAIT_SECONDS)) * 100}%` }} />
         </div>
         <div className="mt-3 grid grid-cols-4 gap-2">
           {Array.from({ length: 8 }).map((_, i) => (
@@ -408,16 +1400,15 @@ function ShopOverlay({
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#04061a]/85 p-4">
       <div className="panel anim-pop w-full max-w-md rounded-2xl p-4" style={{ borderColor: '#b06bff' }}>
         <div className="flex items-center justify-between">
-          <div className="font-display text-xl text-[#d9b8ff]">THE MERCHANT</div>
+          <div className="font-display text-xl text-[#d9b8ff]">{txt('THE MERCHANT')}</div>
           <div className="flex items-center gap-1 rounded-lg bg-[#0d1440] px-2 py-1">
             <CoinIcon />
             <span className="font-display text-sm text-[#ffd23f]">{ui.credits}</span>
-            <span className="text-[9px] font-extrabold text-white/50">CREDITS</span>
+            <span className="text-[9px] font-extrabold text-white/50">{txt('CREDITS')}</span>
           </div>
         </div>
         <div className="mt-1 text-[10px] font-extrabold tracking-wide text-white/50">
-          Earn credits by securing data, winning challenges and spotting trackers.
-        </div>
+          {txt('Earn credits by securing data, winning challenges and spotting trackers.')}</div>
         <div className="mt-3 flex flex-col gap-2">
           {ui.shopStock.map((id, i) => {
             const it = itemById(id)
@@ -437,42 +1428,45 @@ function ShopOverlay({
                         color: it.slot === 'weapon' ? '#ff8f9b' : '#8ff2ff',
                       }}
                     >
-                      {it.slot === 'weapon' ? 'WEAPON' : 'GEAR'}
+                      {it.slot === 'weapon' ? txt('WEAPON') : txt('GEAR')}
                     </span>
                     {equipped && (
                       <span className="rounded bg-[#062a16] px-1.5 py-0.5 text-[8px] font-extrabold text-[#3dff8a]">
-                        EQUIPPED
-                      </span>
+                        {txt('EQUIPPED')}</span>
                     )}
                   </div>
                   <div className="mt-0.5 text-[10.5px] font-bold leading-snug text-white/60">{it.desc}</div>
                 </div>
                 <button
                   onClick={() => onBuy(i)}
-                  disabled={!afford}
+                  disabled={!afford || equipped}
                   className={cn(
                     'btn-game flex shrink-0 flex-col items-center rounded-lg px-3 py-1.5',
-                    afford ? 'bg-[#ffd23f] text-[#3d2a00]' : 'bg-[#2a3358] text-white/40'
+                    equipped ? 'bg-[#062a16] text-[#a5ffd2]' : afford ? 'bg-[#ffd23f] text-[#3d2a00]' : 'bg-[#2a3358] text-white/40'
                   )}
                 >
-                  <span className="flex items-center gap-1">
-                    <CoinIcon size={12} />
-                    {it.price}
-                  </span>
-                  <span className="text-[9px] font-extrabold">BUY</span>
+                  {equipped ? (
+                    <span className="px-1 text-[10px] font-extrabold">{txt('IN USE')}</span>
+                  ) : (
+                    <>
+                      <span className="flex items-center gap-1">
+                        <CoinIcon size={12} />
+                        {it.price}
+                      </span>
+                      <span className="text-[9px] font-extrabold">{txt('BUY')}</span>
+                    </>
+                  )}
                 </button>
               </div>
             )
           })}
           {ui.shopStock.length === 0 && (
             <div className="rounded-xl bg-[#0d1440] p-4 text-center text-[11px] font-extrabold text-white/50">
-              Sold out! Come back after your next fight.
-            </div>
+              {txt('Sold out! Come back after your next fight.')}</div>
           )}
         </div>
         <button onClick={onClose} className="btn-game mt-3 w-full rounded-xl bg-[#b06bff] py-2 text-sm text-[#20083d]">
-          CLOSE (B / ESC)
-        </button>
+          {txt('CLOSE (B / ESC)')}</button>
       </div>
     </div>
   )
@@ -481,8 +1475,7 @@ const CoinIcon = ({ size = 14 }: { size?: number }) => (
   <svg viewBox="0 0 16 16" width={size} height={size}>
     <circle cx="8" cy="8" r="7" fill="#ffd23f" stroke="#b8860b" strokeWidth="1.4" />
     <text x="8" y="11.4" textAnchor="middle" fontSize="9" fontWeight="900" fill="#7a5200">
-      C
-    </text>
+      {txt('C')}</text>
   </svg>
 )
 
@@ -505,21 +1498,56 @@ function LookerAvatar({ size = 44 }: { size?: number }) {
     </svg>
   )
 }
-function ChallengeOverlay({
+export function ChallengeOverlay({
   scn,
   onPick,
   onContinue,
+  frozen = false,
+  canFreeze = false,
+  onFreeze,
 }: {
   scn: NonNullable<UiSnap['scn']>
   onPick: (i: number) => void
   onContinue: () => void
+  /** time is stopped by an educator: the card stays up, the tiles cannot be picked */
+  frozen?: boolean
+  canFreeze?: boolean
+  onFreeze?: () => void
 }) {
   const color = ACTOR_COLOR[scn.actor] ?? '#ff3fa4'
+  // the result card used to trap the run behind a mandatory tap; it reads itself
+  // out and hands the game back on its own (a tap still skips the wait)
+  const resKey = scn.result ? `${scn.result.verdict}|${scn.actor}|${scn.result.effects.length}` : ''
+  const [left, setLeft] = useState(0)
+  const goOn = useRef(onContinue)
+  goOn.current = onContinue
+  // the remaining seconds live in a ref because `frozen` re-runs this effect: a
+  // stop-and-resume has to pick the countdown up where it left off, not restart it
+  const hold = useRef(0)
+  useEffect(() => {
+    if (!resKey) {
+      hold.current = 0
+      setLeft(0)
+      return
+    }
+    if (hold.current <= 0) hold.current = scn.result?.verdict === 'fail' ? 7 : 5
+    setLeft(hold.current)
+    if (frozen) return
+    const iv = setInterval(() => {
+      hold.current = Math.max(0, hold.current - 0.12)
+      setLeft(hold.current)
+      if (hold.current <= 0) {
+        clearInterval(iv)
+        goOn.current()
+      }
+    }, 120)
+    return () => clearInterval(iv)
+  }, [resKey, frozen])
   if (scn.result) {
     const win = scn.result.verdict === 'win'
     const verdict = win
-      ? { label: 'THREAT QUARANTINED!', color: '#3dff8a', sub: `${scn.actorName} has been neutralized for this mission.` }
-      : { label: 'DATA EXPOSED', color: '#ff4d5e', sub: `${scn.actorName} survives — next time, faster!` }
+      ? { label: txt('THREAT QUARANTINED!'), color: '#3dff8a', sub: `${scn.actorName} has been neutralized for this mission.` }
+      : { label: txt('DATA EXPOSED'), color: '#ff4d5e', sub: `${scn.actorName} survives — next time, faster!` }
     return (
       <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#04061a]/90 p-4">
         <div className="panel anim-pop w-full max-w-sm rounded-2xl p-5 text-center" style={{ borderColor: verdict.color }}>
@@ -528,9 +1556,9 @@ function ChallengeOverlay({
           </div>
           <div className="mt-1 text-[11px] font-extrabold text-white/65">{verdict.sub}</div>
           <div className="mt-3 rounded-xl bg-[#0d1440] p-3 text-left">
-            <div className="text-[9px] font-extrabold tracking-widest text-white/45">WHAT JUST HAPPENED</div>
+            <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('WHAT JUST HAPPENED')}</div>
             <div className="text-[12px] font-bold leading-snug text-white/85">{scn.risk}</div>
-            <div className="mt-2 text-[9px] font-extrabold tracking-widest text-white/45">THE LESSON</div>
+            <div className="mt-2 text-[9px] font-extrabold tracking-widest text-white/45">{txt('THE LESSON')}</div>
             <div className="text-[12px] font-bold leading-snug text-white/85">{scn.goal}</div>
           </div>
           <div className="mt-2.5 flex flex-wrap justify-center gap-1.5">
@@ -540,9 +1568,28 @@ function ChallengeOverlay({
               </span>
             ))}
           </div>
-          <button onClick={onContinue} className="btn-game mt-4 w-full rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
-            CONTINUE
-          </button>
+          <div className={cn('mt-4 flex gap-2', canFreeze ? '' : 'flex-col')}>
+            <button onClick={onContinue} className="btn-game flex-1 rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
+              {txt('CONTINUE')}</button>
+            {canFreeze && (
+              <button
+                onClick={onFreeze}
+                className="btn-game rounded-xl border border-[#3dff8a]/50 bg-[#062a16] px-3 py-2 text-[11px] font-extrabold tracking-widest text-[#3dff8a]"
+              >
+                {frozen ? txt('RESUME') : txt('STOP TIME')}</button>
+            )}
+          </div>
+          {frozen && (
+            <div className="mt-1.5 text-[9px] font-extrabold tracking-widest text-[#3dff8a]">{txt('TIME STOPPED')}</div>
+          )}
+          {!frozen && left > 0 && (
+            <div className="mt-1.5 flex items-center gap-2 text-[9px] font-extrabold tracking-widest text-white/40">
+              <span className="flex-1 overflow-hidden rounded-full bg-white/10">
+                <span className="block h-[3px] bg-[#ffd23f]" style={{ width: `${(left / (scn.result.verdict === 'fail' ? 7 : 5)) * 100}%` }} />
+              </span>
+              {txt('BACK TO THE MAZE IN')} {Math.ceil(left)}
+            </div>
+          )}
         </div>
       </div>
     )
@@ -565,8 +1612,7 @@ function ChallengeOverlay({
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-[9px] font-extrabold tracking-widest" style={{ color }}>
-              {scn.actorName} SHOUTS:
-            </div>
+              {scn.actorName} {txt('SHOUTS:')}</div>
             <div
               className="anim-wiggle mt-0.5 rounded-xl rounded-tl-none bg-white px-3 py-1.5"
               style={{ border: `2px solid ${color}` }}
@@ -576,17 +1622,44 @@ function ChallengeOverlay({
               </span>
             </div>
           </div>
+          {canFreeze && !frozen && (
+            <button
+              onClick={onFreeze}
+              className="btn-game flex shrink-0 items-center gap-1 self-start rounded-lg border border-[#3dff8a]/50 bg-[#062a16] px-2 py-1.5 text-[9px] font-extrabold tracking-widest text-[#3dff8a]"
+            >
+              <IconPause /> {txt('STOP TIME')}
+            </button>
+          )}
         </div>
-        {/* timer */}
-        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[#0d1440]">
-          <div
-            className="h-full rounded-full"
-            style={{
-              width: `${Math.max(0, (scn.time / scn.timeMax) * 100)}%`,
-              background: scn.time < scn.timeMax * 0.35 ? '#ff4d5e' : '#ffd23f',
-            }}
-          />
-        </div>
+        {/* the timer bar — or, while time is stopped, the reason for the freeze */}
+        {frozen ? (
+          <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-[#3dff8a]/45 bg-[#062a16]/70 px-2.5 py-2">
+            <span className="shrink-0 text-[#3dff8a]">
+              <IconPause />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="font-display text-[11px] text-[#3dff8a]">{txt('TIME STOPPED')}</div>
+              <div className="text-[10px] font-bold leading-snug text-white/60">
+                {txt('The question stays on the screen while you explain it. Nobody can answer until you resume.')}
+              </div>
+            </div>
+            {canFreeze && (
+              <button onClick={onFreeze} className="btn-game shrink-0 rounded-lg bg-[#3dff8a] px-2.5 py-1.5 text-[11px] text-[#04331c]">
+                {txt('RESUME')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[#0d1440]">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${Math.max(0, (scn.time / scn.timeMax) * 100)}%`,
+                background: scn.time < scn.timeMax * 0.35 ? '#ff4d5e' : '#ffd23f',
+              }}
+            />
+          </div>
+        )}
         <div className="mt-2.5 text-center">
           <div className="font-display text-lg text-white" style={{ textShadow: '0 0 12px rgba(38,229,255,0.5)' }}>
             {scn.prompt}
@@ -600,6 +1673,11 @@ function ChallengeOverlay({
               style={scn.kind === 'question' ? { border: '1px solid rgba(53,224,255,0.35)' } : undefined}
             >
               {scn.kind === 'question' ? scn.riddle : `“${scn.riddle}”`}
+            </div>
+          )}
+          {scn.kind === 'question' && isClassQuestion(scn.qid) && (
+            <div className="mx-auto mt-1.5 w-fit rounded-full bg-[#062a16] px-2 py-0.5 text-[9px] font-extrabold tracking-widest text-[#3dff8a]" style={{ border: '1px solid rgba(61,255,138,0.4)' }}>
+              {txt('FROM YOUR TEACHER')}
             </div>
           )}
         </div>
@@ -618,13 +1696,17 @@ function ChallengeOverlay({
             <button
               key={i}
               onClick={() => onPick(i)}
-              disabled={it.picked || it.wrong}
+              disabled={it.picked || it.wrong || frozen}
               className={cn(
                 'btn-game flex min-h-12 items-center justify-center rounded-xl px-2 py-2 text-center text-[12px] font-bold leading-tight sm:text-[13px]',
+                frozen && !it.picked && !it.wrong && 'opacity-55',
                 it.wrong ? 'anim-shake-x bg-[#2a0710] text-[#ff8f9b]' : it.picked ? 'bg-[#062a16] text-[#a5ffd2]' : 'bg-[#0d1440] text-white/90 hover:bg-[#14204d]'
               )}
               style={{ border: `1.5px solid ${it.wrong ? '#ff4d5e' : it.picked ? '#3dff8a' : 'rgba(38,229,255,0.35)'}` }}
             >
+              {scn.items.length <= 4 && (
+                <span className="mr-1.5 shrink-0 rounded bg-white/10 px-1 text-[9px] font-black text-white/45">{i + 1}</span>
+              )}
               {isTracker ? (
                 it.icon === 7 ? (
                   <TrackerIcon />
@@ -637,19 +1719,21 @@ function ChallengeOverlay({
             </button>
           ))}
         </div>
-        <div className="mt-2 text-center text-[9px] font-extrabold tracking-widest text-white/35">
-          TAP THE TILES OR PRESS 1–{scn.items.length}
-        </div>
+        {!frozen && (
+          <div className="mt-2 text-center text-[9px] font-extrabold tracking-widest text-white/35">
+            {txt('TAP THE TILES OR PRESS 1–')}{scn.items.length}
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
 const GEAR_NAME: Record<number, string> = {
-  2: 'DATA SHIELD — absorbs one hit',
-  3: 'FOCUS MODE — ghosts chase 12% slower',
-  4: 'SPEED ROUTER — you move 12% faster',
-  5: 'DATA MAGNET — vacuums nearby dots',
+  2: txt('DATA SHIELD — absorbs one hit'),
+  3: txt('FOCUS MODE — ghosts chase 12% slower'),
+  4: txt('SPEED ROUTER — you move 12% faster'),
+  5: txt('DATA MAGNET — vacuums nearby dots'),
 }
 const IconHeadphone = ({ on }: { on: boolean }) => (
   <svg viewBox="0 0 24 24" width="15" height="15">
@@ -698,14 +1782,25 @@ function Backdrop() {
 
 /* ========================================================= */
 export default function App() {
-  const [screen, setScreen] = useState<'title' | 'levels' | 'profile' | 'game'>('title')
+  const [screen, setScreen] = useState<'title' | 'levels' | 'profile' | 'roster' | 'classroom' | 'game'>('title')
   const [sub, setSub] = useState<'playing' | 'paused' | 'clear' | 'over' | 'win'>('playing')
   const [lvl, setLvl] = useState(0)
-  const [save, setSave] = useState<Save>(() => loadSave())
+  // profiles: a shared device remembers each classmate and each educator apart.
+  // The first read also folds in the pre-profile save and hands any existing
+  // shared class pack to its teacher, so nobody loses progress on upgrade.
+  const [roster, setRoster] = useState<Roster>(() => {
+    const r = loadRoster()
+    for (const t of educatorsOf(r)) if (adoptSharedPack(t.id)) break
+    return r
+  })
+  const me = activeProfile(roster)
+  const save = { hi: me.hi, unlocked: me.unlocked, q: me.q }
+  const myPack = packScopeFor(roster, me)
   const [ui, setUi] = useState<UiSnap | null>(null)
   const [toasts, setToasts] = useState<{ id: number; text: string; kind: string }[]>([])
   const [showTouch, setShowTouch] = useState(false)
   const [muted, setMutedUi] = useState(isMuted())
+  const [resetArmed, setResetArmed] = useState(false)
 
   const gameRef = useRef<GameState | null>(null)
   const inputRef = useRef({ desired: { x: 0, y: 0 } })
@@ -717,8 +1812,23 @@ export default function App() {
   screenRef.current = screen
   const lvlRef = useRef(lvl)
   lvlRef.current = lvl
-  const saveRef = useRef(save)
-  saveRef.current = save
+
+  // An educator explaining a question needs the clock to stop, not the screen to
+  // change. `sub === 'paused'` already freezes the engine (the loop gates on it, so
+  // `scn.time` stops mid-question), and the answer card stays mounted above it —
+  // what was missing was a way to reach pause while a card owns the screen, and a
+  // card that says out loud that time is stopped. Only an educator profile gets the
+  // affordance: for a classmate the countdown is the pressure that makes the call,
+  // and a freeze button would only teach them to dodge it.
+  const canFreeze = canHoldTime(me)
+  const frozen = sub === 'paused'
+  const canFreezeRef = useRef(canFreeze)
+  canFreezeRef.current = canFreeze
+  const rosterRef = useRef(roster)
+  rosterRef.current = roster
+  // a run is banked once: the clear / game-over phases linger for a second while
+  // the card animates, and re-committing would count the same run many times
+  const runLogged = useRef(false)
   const toastId = useRef(0)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
 
@@ -731,7 +1841,13 @@ export default function App() {
   const startLevel = useCallback((n: number) => {
     ensureAudio()
     sfx.click()
+    const r = rosterRef.current
+    const p = activeProfile(r)
+    // whose class pack this run draws from, resolved for THIS player
+    setPackScope(packScopeFor(r, p))
     gameRef.current = createGame(n)
+    runLogged.current = false
+    gameRef.current.qprog = { seen: { ...p.q.seen }, fail: { ...p.q.fail }, last: p.q.last }
     inputRef.current.desired = { x: 0, y: 0 }
     setToasts([])
     setLvl(n)
@@ -739,13 +1855,49 @@ export default function App() {
     setScreen('game')
   }, [])
 
+  /** what the questions learned about this player, even if the run was abandoned */
+  const tallyOf = (g: GameState): QMem => ({ seen: { ...g.qprog.seen }, fail: { ...g.qprog.fail }, last: g.qprog.last })
+
   const toMenu = useCallback(() => {
     ensureAudio()
     sfx.click()
+    // walking out mid-run still keeps what the questions learned about this player
+    const g = gameRef.current
+    if (g) {
+      const r = rosterRef.current
+      const p = activeProfile(r)
+      setRoster(recordRun(r, p.id, { hi: p.hi, unlocked: p.unlocked, q: tallyOf(g) }))
+    }
     gameRef.current = null
     setScreen('title')
     setSub('playing')
   }, [])
+
+  /** bank a finished run: best score, missions opened, tally, and one more run */
+  const applyRoster = useCallback((next: Roster) => {
+    setRoster(next)
+    // the engine reads whichever pack the player on stage belongs to
+    setPackScope(packScopeFor(next, activeProfile(next)))
+  }, [])
+
+  const logRun = useCallback((g: GameState, unlocked: number) => {
+    if (runLogged.current) return
+    runLogged.current = true
+    const r = rosterRef.current
+    const p = activeProfile(r)
+    setRoster(recordRun(r, p.id, { hi: g.score, unlocked, q: tallyOf(g), completed: true }))
+  }, [])
+
+  // switching players also switches which class pack the engine and the editor
+  // read from — the ambient scope is the one handle the game loop is wired to.
+  useEffect(() => {
+    setPackScope(packScopeFor(roster, activeProfile(roster)))
+  }, [roster])
+
+  // a two-tap confirmation only lives as long as the screen that asked for it
+  useEffect(() => {
+    setResetArmed(false)
+  }, [screen])
 
   const togglePause = useCallback(() => {
     if (screenRef.current !== 'game') return
@@ -769,70 +1921,70 @@ export default function App() {
           break
         case 'power':
           sfx.power()
-          pushToast(e.text === 'full' ? '2FA ARMED — threats muted 12s!' : '2FA half-armed (5s). Find both parts!', 'info')
+          pushToast(e.text === 'full' ? txt('2FA ARMED — threats muted 14s!') : txt('2FA half-armed (7s). Find every key tile!'), 'info')
           break
         case 'ent':
           sfx.ent()
           pushToast(
             e.text === 'up'
-              ? 'UPPERCASE part saved — keep building the key!'
+              ? txt('UPPERCASE part saved — keep building the key!')
               : e.text === 'num'
-                ? 'NUMBER part saved — keep building the key!'
-                : 'SYMBOL part saved — keep building the key!',
+                ? txt('NUMBER part saved — keep building the key!')
+                : txt('SYMBOL part saved — keep building the key!'),
             'good'
           )
           break
         case 'keyFull':
           sfx.keyFull()
-          pushToast('MASTER KEY built! 2FA checkpoints fully armed.', 'good')
+          pushToast(txt('MASTER KEY built! 2FA checkpoints fully armed.'), 'good')
           break
         case 'magnet':
           sfx.magnet()
-          pushToast('Sandbox Magnet — drag the gift to the vault (12s)', 'info')
+          pushToast(txt('Sandbox Magnet — drag the gift to the vault (12s)'), 'info')
           break
         case 'filter':
           sfx.pickup()
-          pushToast('Privacy Filter up — screens can’t be peeked (10s)', 'good')
+          pushToast(txt('Privacy Filter up — screens can’t be peeked (10s)'), 'good')
           break
         case 'gift':
           sfx.click()
-          pushToast('A suspicious "free gift" appeared… don’t open it!', 'warn')
+          pushToast(txt('A suspicious "free gift" appeared… don’t open it!'), 'warn')
           break
         case 'magnetGrab':
           sfx.magnet()
-          pushToast('Payload grabbed — drag it to the QUARANTINE VAULT!', 'info')
+          pushToast(txt('Payload grabbed — drag it to the QUARANTINE VAULT!'), 'info')
           break
         case 'quarantine':
           sfx.quarantine()
-          pushToast('Payload quarantined! +150, exposure -5', 'good')
+          pushToast(txt('Payload quarantined! +150, exposure -5'), 'good')
           break
         case 'malware':
           sfx.malware()
-          pushToast('MALWARE OPENED! Never open unknown gifts (+15 exposure)', 'bad')
+          pushToast(txt('MALWARE OPENED! Never open unknown gifts (+15 exposure)'), 'bad')
           break
         case 'copied':
           sfx.copied()
-          pushToast('Shoulder-surfed! The Looker copied your key — wait for the light or grab a Filter', 'bad')
+          pushToast(txt('Shoulder-surfed! The Looker copied your key — wait for the light or grab a Filter'), 'bad')
           break
         case 'bait':
           sfx.bait()
-          pushToast('Bait tunnel! Spot the tracker before the 3s run out!', 'warn')
+          pushToast(txt('Bait tunnel! Spot the tracker before the 6s run out!'), 'warn')
           break
         case 'baitWin':
           sfx.baitWin()
-          pushToast('Tracker spotted! Door open, +500 earned', 'good')
+          pushToast(txt('Tracker spotted! Door open, +500 earned'), 'good')
           break
         case 'baitFail':
           sfx.baitFail()
-          pushToast('Tracker slipped in! +10 exposure, Phish Bot alerted', 'bad')
+          pushToast(txt('Tracker slipped in! +10 exposure, Phish Bot alerted'), 'bad')
           break
         case 'vpn':
           sfx.pickup()
-          pushToast('VPN token — 10s of stealth', 'good')
+          pushToast(txt('VPN token — 10s of stealth'), 'good')
           break
         case 'doorT':
           sfx.doorGood()
-          pushToast('Verified link! Speed boost +100', 'good')
+          pushToast(txt('Verified link! Speed boost +100'), 'good')
           break
         case 'doorF':
           sfx.doorBad()
@@ -840,7 +1992,7 @@ export default function App() {
           break
         case 'gate':
           sfx.gate()
-          pushToast('Incognito gate — 5s privacy bubble', 'info')
+          pushToast(txt('Incognito gate — 5s privacy bubble'), 'info')
           break
         case 'ghostEat':
           sfx.ghosteat()
@@ -848,19 +2000,23 @@ export default function App() {
           break
         case 'shieldOn':
           sfx.shieldon()
-          pushToast('Privacy shield up — PII safe 5s', 'info')
+          pushToast(txt('Privacy shield up — PII safe 5s'), 'info')
+          break
+        case 'lastHeart':
+          sfx.critical()
+          pushToast(txt('LAST HEART — one more wrong answer ends the run'), 'bad')
           break
         case 'shieldBreak':
           sfx.shieldbreak()
-          pushToast(`Your shield absorbed ${e.text}!`, 'warn')
+          pushToast(txt('Stored shield spent — the leak was contained!'), 'warn')
           break
         case 'report':
           sfx.report()
-          pushToast('Troll BLOCKED! Exposure -10 (+75)', 'good')
+          pushToast(txt('Troll BLOCKED! Exposure -10 (+75)'), 'good')
           break
         case 'deny':
           sfx.deny()
-          pushToast(e.text || 'Not now!', 'warn')
+          pushToast(e.text || txt('Not now!'), 'warn')
           break
         case 'caught':
           sfx.caught()
@@ -868,7 +2024,7 @@ export default function App() {
           break
         case 'critical':
           sfx.critical()
-          pushToast('CRITICAL BREACH — exposure 100%! One more catch and it is over.', 'bad')
+          pushToast(txt('CRITICAL BREACH — exposure 100%! One more wrong answer and it is over.'), 'bad')
           break
         case 'clear':
           sfx.fanfare()
@@ -878,11 +2034,11 @@ export default function App() {
           break
         case 'levelup':
           sfx.levelup()
-          pushToast('RANK UP! New gear attached', 'good')
+          pushToast(txt('RANK UP! New gear attached'), 'good')
           break
         case 'dsShield':
           sfx.shieldbreak()
-          pushToast('DATA SHIELD absorbed the hit — no life lost!', 'good')
+          pushToast(txt('DATA SHIELD contained the leak — the heart was already spent'), 'good')
           break
         case 'fight':
           sfx.power()
@@ -893,15 +2049,15 @@ export default function App() {
           break
         case 'buy':
           sfx.pickup()
-          pushToast(`${itemById(e.text ?? '')?.name ?? 'Item'} equipped!`, 'good')
+          pushToast(`${itemById(e.text ?? '')?.name ?? txt('Item')} equipped!`, 'good')
           break
         case 'armorBreak':
           sfx.shieldbreak()
-          pushToast('FIREWALL ARMOR shattered — it saved your heart!', 'warn')
+          pushToast(txt('FIREWALL ARMOR shattered — the leak was contained!'), 'warn')
           break
         case 'scnStart':
           sfx.scn()
-          pushToast('CHALLENGE! Defeat the threat to quarantine it', 'info')
+          pushToast(txt('CHALLENGE! Defeat the threat to quarantine it'), 'info')
           break
         case 'scnPick':
           if (e.text === 'good') sfx.ent()
@@ -910,10 +2066,12 @@ export default function App() {
         case 'scnEnd':
           if (e.text === 'win') {
             sfx.quarantine()
-            pushToast('THREAT QUARANTINED! +250 XP', 'good')
+            // the number the engine actually paid: a win after a wrong tap is a
+            // smaller win, and the toast must not promise first-try marks anyway
+            pushToast(`${txt('THREAT QUARANTINED!')} +${e.amount ?? WIN_XP[0]} XP`, 'good')
           } else {
             sfx.baitFail()
-            pushToast('DATA EXPOSED — the threat survives!', 'bad')
+            pushToast(txt('DATA EXPOSED — the threat survives!'), 'bad')
           }
           break
       }
@@ -957,6 +2115,8 @@ export default function App() {
           time: s.time,
           phase: s.phase,
           left: s.left,
+          piiSecured: s.piiSecured,
+          piiTotal: s.piiTotal,
           critical: s.critical,
           entUp: s.ent.up,
           entNum: s.ent.num,
@@ -966,6 +2126,7 @@ export default function App() {
           magnetT: s.magnetT,
           filterT: s.filterT,
           inLight: s.inLight,
+          inCone: s.inCone,
           overReason: s.overReason,
           breach: [...s.breach],
           clearBonus: s.clearBonus,
@@ -973,6 +2134,7 @@ export default function App() {
           weapon: s.weapon,
           gear: s.gear,
           merchantNear: s.merchantNear,
+          fightReady: s.fightReady,
           shopOpen: s.shopOpen,
           shopStock: [...s.shopStock],
           scn: s.scn.active
@@ -992,6 +2154,7 @@ export default function App() {
                   picked: it.picked,
                   wrong: it.wrong,
                 })),
+                qid: s.scn.qid ?? '',
                 time: s.scn.ch?.time ?? 0,
                 timeMax: s.scn.ch?.timeMax ?? 1,
                 result: s.scn.result ? { verdict: s.scn.result.verdict, effects: s.scn.result.effects } : null,
@@ -1000,17 +2163,10 @@ export default function App() {
         })
         if (subRef.current === 'playing') {
           if (s.phase === 'clear' && s.clearT > 1.1) {
-            const ns: Save = {
-              hi: Math.max(saveRef.current.hi, s.score),
-              unlocked: Math.max(saveRef.current.unlocked, Math.min(3, lvlRef.current + 2)),
-            }
-            setSave(ns)
-            persistSave(ns)
+            logRun(s, Math.min(MISSIONS_MAX, lvlRef.current + 2))
             setSub(lvlRef.current >= LEVELS.length - 1 ? 'win' : 'clear')
           } else if (s.phase === 'over' && s.overT > 1) {
-            const ns: Save = { ...saveRef.current, hi: Math.max(saveRef.current.hi, s.score) }
-            setSave(ns)
-            persistSave(ns)
+            logRun(s, activeProfile(rosterRef.current).unlocked)
             setSub('over')
           }
         }
@@ -1057,11 +2213,33 @@ export default function App() {
       d: { x: 1, y: 0 },
     }
     const kd = (e: KeyboardEvent) => {
+      // Never let a game shortcut fire while someone is typing: the Classroom
+      // editor is full of text fields, and its L key used to reload the whole
+      // app (language switch) straight out from under a teacher mid-sentence.
+      const tgt = e.target as HTMLElement | null
+      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return
       const k = e.key.toLowerCase()
       ensureAudio()
+      if (k === 'l' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        switchLang()
+        return
+      }
       if (screenRef.current === 'game') {
         const scn = gameRef.current?.scn
         if (scn?.active) {
+          // P and Esc belong to the maze, but a teacher mid-explanation has no
+          // other way to stop the clock: the card covers the HUD's pause button,
+          // and its own one is a touch target a keyboard-only demo cannot reach.
+          if (canFreezeRef.current && (k === 'p' || k === 'escape')) {
+            e.preventDefault()
+            togglePause()
+            return
+          }
+          // while time is stopped the tiles are not answerable — keys included, and
+          // a stray space must not close the very card being explained. CONTINUE on
+          // the card is a deliberate tap, so that one stays live.
+          if (subRef.current === 'paused') return
           if (scn.result) {
             if (k === 'enter' || k === ' ') {
               e.preventDefault()
@@ -1184,12 +2362,11 @@ export default function App() {
         <div className="relative z-10 flex h-full flex-col items-center justify-center gap-4 sm:gap-6 px-4">
           <div className="text-center">
             <div className="font-display text-5xl sm:text-7xl leading-none">
-              <span className="text-[#26e5ff] text-glow-cyan">DATA</span>
-              <span className="text-[#ffd23f] text-glow-yellow">-DASH</span>
+              <span className="text-[#26e5ff] text-glow-cyan">{txt('DATA')}</span>
+              <span className="text-[#ffd23f] text-glow-yellow">{txt('-DASH')}</span>
             </div>
             <div className="mt-2 text-[11px] sm:text-sm font-extrabold tracking-[0.18em] text-white/70 uppercase">
-              Eat the safe · Shield the private · Outsmart the threats
-            </div>
+              {txt('Eat the safe · Shield the private · Outsmart the threats')}</div>
           </div>
           <GhostIntroRow />
           <div className="flex flex-col items-center gap-2.5 w-full max-w-[240px]">
@@ -1197,8 +2374,7 @@ export default function App() {
               onClick={() => startLevel(0)}
               className="btn-game w-full rounded-xl bg-[#ffd23f] py-3 text-xl text-[#3d2a00] shadow-[0_0_24px_rgba(255,210,63,0.45),0_4px_0_#c78f1a]"
             >
-              NEW GAME
-            </button>
+              {txt('NEW GAME')}</button>
             <button
               onClick={() => {
                 ensureAudio()
@@ -1207,8 +2383,31 @@ export default function App() {
               }}
               className="btn-game w-full rounded-xl bg-[#26e5ff] py-2.5 text-base text-[#003340] shadow-[0_0_18px_rgba(38,229,255,0.35),0_4px_0_#0f9db5]"
             >
-              LEVELS
-            </button>
+              {txt('LEVELS')}</button>
+            <div
+              className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0d1440] px-3 py-2"
+              style={{ border: '1.5px solid rgba(255,255,255,0.14)' }}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <AvatarChip name={me.name} kind={me.kind} size={28} />
+                <span className="min-w-0">
+                  <span className="block max-w-[10rem] truncate text-[11px] font-extrabold text-white/85">
+                    {txt('PLAYING AS')} {me.name || txt('PLAYER')}
+                  </span>
+                  <span className="block text-[9px] font-extrabold tracking-widest text-white/40">{KIND_LABEL[me.kind]}</span>
+                </span>
+              </span>
+              <button
+                onClick={() => {
+                  ensureAudio()
+                  sfx.click()
+                  setScreen('roster')
+                }}
+                className="btn-game rounded-lg px-2.5 py-1 text-[10px] font-extrabold"
+                style={{ background: 'rgba(61,255,138,0.18)', color: '#3dff8a', border: '1.5px solid rgba(61,255,138,0.5)' }}
+              >
+                {txt('SWITCH PROFILE')}</button>
+            </div>
             <button
               onClick={() => {
                 ensureAudio()
@@ -1217,14 +2416,27 @@ export default function App() {
               }}
               className="btn-game w-full rounded-xl bg-[#ff3fa4] py-2.5 text-base text-white shadow-[0_0_18px_rgba(255,63,164,0.4),0_4px_0_#b51d75]"
             >
-              PROFILE
-            </button>
+              {txt('PROFILE')}</button>
+            <button
+              onClick={() => {
+                ensureAudio()
+                sfx.click()
+                setScreen('classroom')
+              }}
+              className="btn-game w-full rounded-xl bg-[#0d1440] py-2 text-[13px] font-extrabold text-[#3dff8a] shadow-[0_0_14px_rgba(61,255,138,0.22),0_3px_0_#0f5a35]"
+              style={{ border: '1.5px solid rgba(61,255,138,0.45)' }}
+            >
+              {me.kind === 'educator' ? txt('EDUCATOR MODE') : txt('MY TEACHER’S PACK')}</button>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+            <LangSeg />
+            <LangHint />
           </div>
           <div className="mt-1 max-w-md rounded-lg border border-white/10 bg-[#0a1233]/80 px-3 py-2">
             <ControlsGuide />
           </div>
           <div className="text-[10px] font-bold text-white/40">
-            A cyber-safety trainer for smart 11-year-olds · Hi-score {save.hi}
+            {txt('A cyber-safety trainer for smart 11-year-olds · Hi-score')} {save.hi}
           </div>
         </div>
       </div>
@@ -1236,8 +2448,8 @@ export default function App() {
       <div className="relative h-full w-full overflow-hidden bg-[#04061a]">
         <Backdrop />
         <div className="relative z-10 flex h-full flex-col items-center justify-center gap-4 px-4">
-          <h2 className="font-display text-3xl sm:text-4xl text-white text-glow-cyan">CHOOSE MISSION</h2>
-          <div className="flex w-full max-w-lg flex-col gap-3">
+          <h2 className="font-display text-3xl sm:text-4xl text-white text-glow-cyan">{txt('CHOOSE MISSION')}</h2>
+          <div className="flex w-full max-w-lg flex-col gap-3 my-auto max-h-full overflow-y-auto overscroll-contain pr-1">
             {LEVELS.map((lv, i) => {
               const locked = i + 1 > save.unlocked
               return (
@@ -1267,50 +2479,80 @@ export default function App() {
                       <div
                         key={d}
                         className="h-2.5 w-2.5 rounded-full"
-                        style={{ background: d < i + 1 ? '#ff4d5e' : '#22304f' }}
+                        style={{ background: d < Math.ceil(((i + 1) * 3) / LEVELS.length) ? '#ff4d5e' : '#22304f' }}
                       />
                     ))}
                   </div>
-                  {!locked && <div className="font-display text-xs text-[#3dff8a]">PLAY</div>}
+                  {!locked && <div className="font-display text-xs text-[#3dff8a]">{txt('PLAY')}</div>}
                 </button>
               )
             })}
           </div>
           <button onClick={toMenu} className="btn-game rounded-xl bg-[#26e5ff] px-6 py-2 text-[#003340]">
-            BACK
-          </button>
+            {txt('BACK')}</button>
         </div>
       </div>
     )
   }
 
   if (screen === 'profile') {
+    const packForMe = myPack
     return (
       <div className="relative h-full w-full overflow-hidden bg-[#04061a]">
         <Backdrop />
-        <div className="relative z-10 flex h-full flex-col items-center justify-center gap-4 px-4">
-          <h2 className="font-display text-3xl sm:text-4xl text-white text-glow-pink">PROFILE</h2>
-          <div className="flex w-full max-w-md gap-3">
-            <div className="panel flex-1 rounded-xl p-4 text-center">
-              <div className="text-[10px] font-extrabold tracking-widest text-white/50">HI-SCORE</div>
-              <div className="font-display text-3xl text-[#ffd23f] text-glow-yellow">{save.hi}</div>
+        <div className="relative z-10 flex h-full flex-col items-center justify-center gap-3 overflow-y-auto px-4 py-4">
+          <div className="flex w-full max-w-md items-center gap-3">
+            <AvatarChip name={me.name} kind={me.kind} size={46} />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display truncate text-2xl text-white text-glow-pink sm:text-3xl">{me.name || txt('PLAYER')}</h2>
+              <div className="text-[10px] font-extrabold tracking-widest text-white/45">{KIND_LABEL[me.kind]}</div>
             </div>
-            <div className="panel flex-1 rounded-xl p-4 text-center">
-              <div className="text-[10px] font-extrabold tracking-widest text-white/50">MISSIONS OPEN</div>
-              <div className="font-display text-3xl text-[#35e0ff] text-glow-cyan">
-                {save.unlocked}/3
-              </div>
+            <button
+              onClick={() => {
+                sfx.click()
+                setScreen('roster')
+              }}
+              className="btn-game rounded-lg bg-[#0d1440] px-3 py-1.5 text-[11px] font-extrabold text-white/75"
+              style={{ border: '1.5px solid rgba(255,255,255,0.16)' }}
+            >
+              {txt('SWITCH PROFILE')}
+            </button>
+          </div>
+          <div className="flex w-full max-w-md gap-2">
+            <StatCell label={txt('BEST SCORE')} value={me.hi} />
+            <StatCell label={txt('MISSIONS OPEN')} value={`${me.unlocked}/${MISSIONS_MAX}`} color="#35e5ff" />
+            <StatCell label={txt('RUNS')} value={me.runs} color="#ff7bd5" />
+          </div>
+          <div className="panel w-full max-w-md rounded-xl p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-display text-sm text-[#3dff8a]">{txt('WHAT THIS PLAYER STILL LEARNS')}</span>
+              <span className="text-[10px] font-bold text-white/45">
+                {askedCount(me)} {txt('asked')} · {missedCount(me)} {txt('missed')} · {masteredCount(me)} {txt('mastered')}
+              </span>
             </div>
+            <MissedList profile={me} pack={packForMe} />
+            <p className="mt-2 text-[10px] font-bold leading-snug text-white/40">
+              {txt('The game asks a missed question again sooner and backs off once it is answered right — for this player only.')}
+            </p>
           </div>
           <div className="panel w-full max-w-md rounded-xl p-4">
-            <div className="mb-2 font-display text-sm text-[#3dff8a]">FIVE DIGITAL RULES</div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="font-display text-sm text-[#ffd23f]">{txt('LANGUAGE')}</span>
+              <LangSeg />
+            </div>
+            <p className="text-[11px] font-bold leading-snug text-white/60">
+              {txt('The game speaks two languages: English and Greek. Your choice is saved on this device.')}
+            </p>
+          </div>
+          <div className="panel w-full max-w-md rounded-xl p-4">
+            <div className="mb-2 font-display text-sm text-[#3dff8a]">{txt('FIVE DIGITAL RULES')}</div>
             <ul className="space-y-1.5">
               {[
-                'Never share your address, phone, school or password.',
-                'Check web addresses for trick typos before clicking.',
-                'Use a unique password + 2FA for every account.',
-                'Be kind in chats: screenshot, block, report.',
-                'Use public Wi-Fi only with a VPN.',
+                txt('Never share your address, phone, school or password.'),
+                txt('Check web addresses for trick typos before clicking.'),
+                txt('Use a unique password + 2FA for every account.'),
+                txt('Be kind in chats: screenshot, block, report.'),
+                txt('Use public Wi-Fi only with a VPN.'),
               ].map((r, i) => (
                 <li key={i} className="flex gap-2 text-[12px] font-bold text-white/75">
                   <span className="font-display text-[#26e5ff]">{i + 1}.</span>
@@ -1319,25 +2561,59 @@ export default function App() {
               ))}
             </ul>
           </div>
-          <div className="flex gap-3">
+          <div className="flex w-full max-w-md flex-wrap items-center justify-between gap-2">
             <button
               onClick={() => {
-                const ns = { hi: 0, unlocked: 1 }
-                setSave(ns)
-                persistSave(ns)
-                sfx.click()
+                if (!resetArmed) return setResetArmed(true)
+                setResetArmed(false)
+                applyRoster(resetProgress(roster, me.id))
+                sfx.leak()
               }}
-              className="btn-game rounded-xl bg-[#2a3358] px-4 py-2 text-xs text-white/80"
+              className="btn-game rounded-xl px-4 py-2 text-xs font-extrabold"
+              style={{ background: resetArmed ? '#ff4d5e' : '#2a3358', color: resetArmed ? '#280409' : 'rgba(255,255,255,0.8)' }}
             >
-              RESET PROGRESS
-            </button>
+              {resetArmed ? txt('TAP AGAIN TO RESET') : txt('RESET MY PROGRESS')}</button>
+            {me.kind === 'educator' ? (
+              <button
+                onClick={() => {
+                  ensureAudio()
+                  sfx.click()
+                  setScreen('classroom')
+                }}
+                className="btn-game rounded-xl bg-[#062a16] px-4 py-2 text-xs font-extrabold text-[#3dff8a]"
+                style={{ border: '1.5px solid rgba(61,255,138,0.45)' }}
+              >
+                {txt('QUESTION PACK')}</button>
+            ) : (
+              <span className="text-[10px] font-bold leading-snug text-white/40">
+                {txt('The class pack is written by an educator profile.')}
+              </span>
+            )}
             <button onClick={toMenu} className="btn-game rounded-xl bg-[#26e5ff] px-6 py-2 text-[#003340]">
-              BACK
-            </button>
+              {txt('BACK')}</button>
           </div>
         </div>
       </div>
     )
+  }
+
+  if (screen === 'classroom') {
+    return (
+      <ClassroomScreen
+        profile={me}
+        packSlot={myPack}
+        roster={roster}
+        onBack={toMenu}
+        onSwitch={() => {
+          sfx.click()
+          setScreen('roster')
+        }}
+      />
+    )
+  }
+
+  if (screen === 'roster') {
+    return <RosterScreen roster={roster} applyRoster={applyRoster} onDone={toMenu} />
   }
 
   /* ============ GAME SCREEN ============ */
@@ -1349,10 +2625,17 @@ export default function App() {
       {/* TOP HUD */}
       <div className="z-20 flex h-12 shrink-0 items-center gap-2 border-b-2 border-[#26e5ff]/25 bg-[#0a1233] px-2 sm:gap-3 sm:px-3">
         <div
+          className="font-display max-w-[6.5rem] truncate rounded-md px-2 py-0.5 text-[10px]"
+          style={{ background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.6)', border: `1px solid ${def.theme.a}33` }}
+          title={`${txt('PLAYING AS')}: ${me.name}`}
+        >
+          {me.name || txt('PLAYER')}
+        </div>
+        <div
           className="font-display rounded-md px-2 py-0.5 text-xs"
           style={{ background: `${def.theme.a}26`, color: def.theme.a, border: `1px solid ${def.theme.a}66` }}
         >
-          LV {lvl + 1}
+          {txt('LV')} {lvl + 1}
         </div>
         <div className="hidden min-w-0 sm:block">
           <div className="font-display truncate text-sm leading-tight text-white" style={{ color: def.theme.b }}>
@@ -1360,24 +2643,33 @@ export default function App() {
           </div>
         </div>
         <div className="ml-1 flex items-baseline gap-2">
-          <div className="text-[10px] font-extrabold tracking-widest text-white/45">SCORE</div>
+          <div className="text-[10px] font-extrabold tracking-widest text-white/45">{txt('SCORE')}</div>
           <div className="font-display text-2xl leading-none text-[#ffd23f] text-glow-yellow">{ui?.score ?? 0}</div>
         </div>
-        <div className="flex items-center gap-1 rounded-lg bg-[#0d1440] px-2 py-1" style={{ border: '1px solid rgba(255,210,63,0.35)' }} title="Credits — spend them at the Merchant">
+        <div
+          className="flex items-center gap-1.5 rounded-lg bg-[#0d1440] px-2 py-1"
+          style={{ border: '1px solid rgba(255,210,63,0.28)' }}
+          title={txt('Clear every yellow dot to finish the mission — the red data is yours to secure, not required')}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-[#ffd23f]" />
+          <span className="text-[10px] font-extrabold tracking-widest text-white/45">{txt('DOTS')}</span>
+          <span className="font-display text-sm leading-none text-[#ffd23f]">{ui?.left ?? 0}</span>
+        </div>
+        <div className="flex items-center gap-1 rounded-lg bg-[#0d1440] px-2 py-1" style={{ border: '1px solid rgba(255,210,63,0.35)' }} title={txt('Credits — spend them at the Merchant')}>
           <CoinIcon />
           <span className="font-display text-sm leading-none text-[#ffd23f]">{ui?.credits ?? 10}</span>
         </div>
         <div className="hidden items-baseline gap-1.5 md:flex">
-          <div className="text-[10px] font-extrabold tracking-widest text-white/45">HI</div>
+          <div className="text-[10px] font-extrabold tracking-widest text-white/45">{txt('HI')}</div>
           <div className="font-display text-base leading-none text-white/70">{Math.max(save.hi, ui?.score ?? 0)}</div>
         </div>
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <div className="hidden items-center gap-1.5 md:flex">
-            <div className="text-[9px] font-extrabold tracking-widest text-white/45">TIME</div>
+            <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('TIME')}</div>
             <div className="font-display text-sm text-[#35e0ff]">{fmt(ui?.time ?? 0)}</div>
           </div>
           <div className="flex flex-col items-end gap-0.5">
-            <div className="text-[8px] font-extrabold tracking-widest text-white/45">BANDWIDTH</div>
+            <div className="text-[8px] font-extrabold tracking-widest text-white/45">{txt('BANDWIDTH')}</div>
             <div className="h-2.5 w-20 overflow-hidden rounded-full bg-[#0d1440] sm:w-28">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#3dff8a] to-[#26e5ff] transition-[width] duration-200"
@@ -1385,6 +2677,7 @@ export default function App() {
               />
             </div>
           </div>
+          <LangHudBtn />
           <button
             onClick={() => {
               ensureAudio()
@@ -1394,14 +2687,14 @@ export default function App() {
               if (!m) sfx.click()
             }}
             className="rounded-lg border border-white/15 bg-[#0d1440] p-1.5 text-white/70"
-            aria-label="sound"
+            aria-label={txt('sound')}
           >
             <IconSound muted={muted} />
           </button>
           <button
             onClick={togglePause}
             className="rounded-lg border border-white/15 bg-[#0d1440] p-1.5 text-white/80"
-            aria-label="pause"
+            aria-label={txt('pause')}
           >
             {sub === 'paused' ? <IconPlay /> : <IconPause />}
           </button>
@@ -1461,8 +2754,7 @@ export default function App() {
                 {def.name}
               </div>
               <div className="mt-1.5 text-[11px] font-extrabold text-white/70">
-                Grab yellow dots · never run over the red private data!
-              </div>
+                {txt('Grab yellow dots · never run over the red private data!')}</div>
             </div>
           </div>
         )}
@@ -1472,21 +2764,21 @@ export default function App() {
           <>
             <div className="absolute bottom-2 left-2 z-30 grid w-[164px] grid-cols-3 gap-1">
               <div />
-              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(0, -1) }} aria-label="up">
+              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(0, -1) }} aria-label={txt('up')}>
                 <IconArrow dir="up" />
               </button>
               <div />
-              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(-1, 0) }} aria-label="left">
+              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(-1, 0) }} aria-label={txt('left')}>
                 <IconArrow dir="left" />
               </button>
               <div className="flex items-center justify-center">
                 <div className="h-2 w-2 rounded-full bg-[#26e5ff]/40" />
               </div>
-              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(1, 0) }} aria-label="right">
+              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(1, 0) }} aria-label={txt('right')}>
                 <IconArrow dir="right" />
               </button>
               <div />
-              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(0, 1) }} aria-label="down">
+              <button className="dpad-btn h-13 py-2.5" onPointerDown={(e) => { e.preventDefault(); setDesired(0, 1) }} aria-label={txt('down')}>
                 <IconArrow dir="down" />
               </button>
               <div />
@@ -1497,24 +2789,27 @@ export default function App() {
                 className="dpad-btn h-16 w-16 flex-col gap-0.5 rounded-2xl! border-[#35e0ff]/70!"
               >
                 <IconShield on size={22} />
-                <span className="font-display text-[9px]">SHIELD</span>
+                <span className="font-display text-[9px]">{txt('SHIELD')}</span>
               </button>
               <button
                 onPointerDown={(e) => { e.preventDefault(); actReport() }}
                 className="dpad-btn h-16 w-16 flex-col gap-0.5 rounded-2xl! border-[#ff4d5e]/70! text-[#ffb3bc]!"
               >
                 <IconGavel />
-                <span className="font-display text-[9px]">BLOCK</span>
+                <span className="font-display text-[9px]">{txt('BLOCK')}</span>
               </button>
               <button
                 onPointerDown={(e) => { e.preventDefault(); actFight() }}
-                className="dpad-btn h-16 w-16 flex-col gap-0.5 rounded-2xl! border-[#ffd23f]/70! text-[#ffeaa5]!"
+                className={cn(
+                  'dpad-btn h-16 w-16 flex-col gap-0.5 rounded-2xl! border-[#ffd23f]/70! text-[#ffeaa5]!',
+                  ui?.fightReady && 'anim-pulse-soft border-[#ffd23f]! bg-[#40330a]!'
+                )}
               >
                 <svg viewBox="0 0 24 24" width="22" height="22">
                   <path d="M4 20L15 9l3 3L7 23z" fill="currentColor" />
                   <path d="M14 8l4-5 3 3-5 4z" fill="currentColor" opacity="0.7" />
                 </svg>
-                <span className="font-display text-[9px]">FIGHT</span>
+                <span className="font-display text-[9px]">{txt('FIGHT')}</span>
               </button>
               <button
                 onPointerDown={(e) => { e.preventDefault(); actShop() }}
@@ -1527,7 +2822,7 @@ export default function App() {
                   <path d="M4 7l1-3h14l1 3a3 3 0 01-6 0 3 3 0 01-6 0 3 3 0 01-4-0z" fill="currentColor" />
                   <rect x="5" y="11" width="14" height="9" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2" />
                 </svg>
-                <span className="font-display text-[9px]">SHOP</span>
+                <span className="font-display text-[9px]">{txt('SHOP')}</span>
               </button>
             </div>
           </>
@@ -1540,7 +2835,7 @@ export default function App() {
               className="anim-pop rounded-2xl border-2 border-[#ffd23f] bg-[#040818]/92 px-8 py-3.5 text-center"
               style={{ boxShadow: '0 0 34px rgba(255,210,63,0.45)' }}
             >
-              <div className="font-display text-3xl text-[#ffd23f] text-glow-yellow">RANK {ui.level}!</div>
+              <div className="font-display text-3xl text-[#ffd23f] text-glow-yellow">{txt('RANK')} {ui.level}!</div>
               <div className="mt-0.5 text-xs font-extrabold tracking-widest text-white/85">{GEAR_NAME[ui.level]}</div>
             </div>
           </div>
@@ -1555,9 +2850,14 @@ export default function App() {
         {ui?.scn && (
           <ChallengeOverlay
             scn={ui.scn}
+            frozen={frozen}
+            canFreeze={canFreeze}
+            onFreeze={togglePause}
             onPick={(i) => {
               const s = gameRef.current
-              if (s) challengeTap(s, i)
+              // the card disables the tiles too; this is the same rule one layer
+              // down, so a tap that lands mid-freeze cannot score
+              if (s && subRef.current !== 'paused') challengeTap(s, i)
             }}
             onContinue={() => {
               const s = gameRef.current
@@ -1568,26 +2868,28 @@ export default function App() {
 
         {/* BAIT & SWITCH PUZZLE */}
         {ui?.baitActive && trackerRef.current !== null && (
-          <BaitPuzzle tracker={trackerRef.current} onPick={handleBaitPick} />
+          <BaitPuzzle tracker={trackerRef.current} left={ui?.baitT ?? BAIT_SECONDS} onPick={handleBaitPick} />
         )}
 
-        {/* PAUSE */}
-        {sub === 'paused' && (
+        {/* PAUSE — not while a question card is up: the card is z-50, so this panel
+            would bury the question you stopped time to talk about, with its buttons
+            unreachable underneath. The frozen card carries its own RESUME instead. */}
+        {sub === 'paused' && !ui?.scn && (
           <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04061a]/80 p-4">
             <div className="panel anim-pop w-full max-w-xs rounded-2xl p-5">
-              <div className="font-display mb-3 text-center text-2xl text-[#26e5ff] text-glow-cyan">PAUSED</div>
+              <div className="font-display mb-3 text-center text-2xl text-[#26e5ff] text-glow-cyan">{txt('PAUSED')}</div>
               <ControlsGuide />
               <div className="mt-4 flex flex-col gap-2">
                 <button onClick={togglePause} className="btn-game rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
-                  RESUME
-                </button>
+                  {txt('RESUME')}</button>
                 <div className="flex gap-2">
                   <button onClick={() => startLevel(lvl)} className="btn-game flex-1 rounded-xl bg-[#26e5ff] py-2 text-sm text-[#003340]">
-                    RESTART
-                  </button>
+                    {txt('RESTART')}</button>
                   <button onClick={toMenu} className="btn-game flex-1 rounded-xl bg-[#2a3358] py-2 text-sm text-white/85">
-                    MENU
-                  </button>
+                    {txt('MENU')}</button>
+                </div>
+                <div className="mt-1 flex justify-center">
+                  <LangSeg />
                 </div>
               </div>
             </div>
@@ -1599,29 +2901,31 @@ export default function App() {
           <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04061a]/75 p-4">
             <div className="panel anim-pop w-full max-w-sm rounded-2xl p-5 text-center">
               <div className="font-display text-3xl text-[#3dff8a]" style={{ textShadow: '0 0 18px rgba(61,255,138,0.6)' }}>
-                MISSION CLEARED!
-              </div>
-              <div className="mt-1 text-xs font-extrabold tracking-widest text-white/55 uppercase">{def.name} complete</div>
+                {txt('MISSION CLEARED!')}</div>
+              <div className="mt-1 text-xs font-extrabold tracking-widest text-white/55 uppercase">{def.name} {txt('complete')}</div>
               <div className="mx-auto mt-3 flex w-fit items-center gap-4">
                 <div>
-                  <div className="text-[9px] font-extrabold tracking-widest text-white/45">SCORE</div>
+                  <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('SCORE')}</div>
                   <div className="font-display text-2xl text-[#ffd23f]">{ui.score}</div>
                 </div>
                 <div>
-                  <div className="text-[9px] font-extrabold tracking-widest text-white/45">CLEANUP BONUS</div>
+                  <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('CLEANUP BONUS')}</div>
                   <div className="font-display text-2xl text-[#35e0ff]">+{ui.clearBonus}</div>
                 </div>
               </div>
+              <div className="mt-2 text-[10px] font-extrabold tracking-widest text-white/45">
+                {txt('FLOOR CLEANED')}
+                {ui.piiTotal > 0 && <> · {txt('RED DATA SECURED')} {ui.piiSecured}/{ui.piiTotal}</>}
+              </div>
               <div className="mt-3 rounded-xl border border-[#ffd23f]/30 bg-[#2b2106]/60 p-3 text-left">
-                <div className="font-display mb-1 text-[10px] tracking-wide text-[#ffd23f]">SAFETY DEBRIEF</div>
+                <div className="font-display mb-1 text-[10px] tracking-wide text-[#ffd23f]">{txt('SAFETY DEBRIEF')}</div>
                 <p className="text-[12px] font-bold leading-snug text-white/85">{def.tip}</p>
               </div>
               <button
                 onClick={() => startLevel(lvl + 1)}
                 className="btn-game mt-4 w-full rounded-xl bg-[#3dff8a] py-3 text-lg text-[#06331a] shadow-[0_0_22px_rgba(61,255,138,0.45)]"
               >
-                NEXT MISSION
-              </button>
+                {txt('NEXT MISSION')}</button>
             </div>
           </div>
         )}
@@ -1630,13 +2934,13 @@ export default function App() {
         {sub === 'over' && ui && (
           <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#150308]/85 p-4">
             <div className="panel anim-pop w-full max-w-sm rounded-2xl border-[#ff4d5e]/50 p-5 text-center">
-              <div className="font-display text-3xl text-[#ff4d5e] text-glow-red">ACCOUNT COMPROMISED</div>
+              <div className="font-display text-3xl text-[#ff4d5e] text-glow-red">{txt('ACCOUNT COMPROMISED')}</div>
               <div className="mt-1 text-[11px] font-extrabold tracking-widest text-white/60 uppercase">
-                {ui.overReason === 'critical' ? 'Critical breach: exposure reached 100%' : 'The threats caught you 3 times'}
+                {ui.overReason === 'critical' ? txt('Critical breach: exposure reached 100%') : txt('Out of hearts — three wrong answers ended the run')}
               </div>
               {ui.breach.length > 0 && (
                 <div className="mt-3 rounded-xl border border-[#ff4d5e]/30 bg-[#2a0710]/70 p-3 text-left">
-                  <div className="font-display mb-1.5 text-[10px] tracking-wide text-[#ff8f9b]">BREACH ROUTE — WHAT WENT WRONG</div>
+                  <div className="font-display mb-1.5 text-[10px] tracking-wide text-[#ff8f9b]">{txt('BREACH ROUTE — WHAT WENT WRONG')}</div>
                   <ol className="space-y-1">
                     {ui.breach.slice(-5).reverse().map((b, i) => (
                       <li key={i} className="flex gap-2 text-[11px] font-bold text-white/80">
@@ -1648,15 +2952,12 @@ export default function App() {
                 </div>
               )}
               <div className="mt-2 text-[11px] font-bold text-white/55">
-                Not bad luck — the chain started with that leak. Run it back!
-              </div>
+                {txt('Not bad luck — the chain started with that leak. Run it back!')}</div>
               <div className="mt-4 flex gap-2">
                 <button onClick={() => startLevel(lvl)} className="btn-game flex-1 rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
-                  RETRY
-                </button>
+                  {txt('RETRY')}</button>
                 <button onClick={toMenu} className="btn-game flex-1 rounded-xl bg-[#2a3358] py-2.5 text-base text-white/85">
-                  MENU
-                </button>
+                  {txt('MENU')}</button>
               </div>
             </div>
           </div>
@@ -1667,12 +2968,11 @@ export default function App() {
           <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04061a]/85 p-4">
             <div className="panel anim-pop w-full max-w-sm rounded-2xl p-5 text-center">
               <div className="flex justify-center"><IconTrophy size={64} /></div>
-              <div className="font-display mt-1 text-3xl text-[#ffd23f] text-glow-yellow">DATA DEFENDER!</div>
+              <div className="font-display mt-1 text-3xl text-[#ffd23f] text-glow-yellow">{txt('DATA DEFENDER!')}</div>
               <div className="mt-1 text-[11px] font-extrabold tracking-widest text-white/60 uppercase">
-                All three missions cleared
-              </div>
+                {LEVELS.length}/{LEVELS.length} {txt('MISSIONS CLEARED')}</div>
               <div className="mt-3">
-                <div className="text-[9px] font-extrabold tracking-widest text-white/45">FINAL SCORE</div>
+                <div className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('FINAL SCORE')}</div>
                 <div className="font-display text-4xl text-[#35e0ff] text-glow-cyan">{ui.score}</div>
               </div>
               <div className="mt-3 rounded-xl border border-[#ffd23f]/30 bg-[#2b2106]/60 p-3">
@@ -1680,11 +2980,9 @@ export default function App() {
               </div>
               <div className="mt-4 flex gap-2">
                 <button onClick={() => startLevel(0)} className="btn-game flex-1 rounded-xl bg-[#ffd23f] py-2.5 text-base text-[#3d2a00]">
-                  PLAY AGAIN
-                </button>
+                  {txt('PLAY AGAIN')}</button>
                 <button onClick={toMenu} className="btn-game flex-1 rounded-xl bg-[#2a3358] py-2.5 text-base text-white/85">
-                  MENU
-                </button>
+                  {txt('MENU')}</button>
               </div>
             </div>
           </div>
@@ -1693,7 +2991,7 @@ export default function App() {
 
       {/* BOTTOM HUD */}
       <div className="z-20 flex h-14 shrink-0 items-center gap-2 border-t-2 border-[#26e5ff]/25 bg-[#0a1233] px-2 sm:gap-3 sm:px-3">
-        <div className="flex items-center gap-1">
+        <div className={cn('flex items-center gap-1', ui?.lives === 1 && 'anim-pulse-soft')}>
           {[0, 1, 2].map((i) => (
             <IconHeart key={i} on={i < (ui?.lives ?? 3)} size={21} />
           ))}
@@ -1701,33 +2999,42 @@ export default function App() {
         <div
           className="flex items-center gap-1.5 rounded-lg bg-[#0d1440] px-2 py-1"
           style={{ border: '1px solid rgba(255,210,63,0.35)' }}
-          title="Rank gear: shield / focus / speed / magnet"
+          title={txt('Rank gear: shield / focus / speed / magnet')}
         >
-          <span className="font-display text-[10px] leading-none text-[#ffd23f]">RANK {ui?.level ?? 1}</span>
+          <span className="font-display text-[10px] leading-none text-[#ffd23f]">{txt('RANK')} {ui?.level ?? 1}</span>
           <IconShield on={(ui?.level ?? 1) >= 2} size={14} />
           <IconHeadphone on={(ui?.level ?? 1) >= 3} />
           <IconBoltSm on={(ui?.level ?? 1) >= 4} />
           <IconMagnetSm on={(ui?.level ?? 1) >= 5} />
         </div>
         {(ui?.weapon || ui?.gear) && (
-          <div className="hidden items-center gap-2 rounded-lg bg-[#0d1440] px-2 py-1 sm:flex" style={{ border: '1px solid rgba(176,107,255,0.4)' }}>
+          <div className="flex items-center gap-2 rounded-lg bg-[#0d1440] px-2 py-1" style={{ border: '1px solid rgba(176,107,255,0.4)' }}>
             {ui.weapon && (
-              <span className="flex items-center gap-1" title={itemById(ui.weapon)?.name}>
+              <span
+                className={cn('flex items-center gap-1', ui.fightReady && 'anim-pulse-soft')}
+                title={
+                  ui.fightReady ? `${itemById(ui.weapon)?.name}: ${txt('threat in range — press X')}` : itemById(ui.weapon)?.name
+                }
+              >
                 <ItemIcon id={ui.weapon} size={20} />
-                <span className="text-[9px] font-extrabold text-white/70">{itemById(ui.weapon)?.name}</span>
+                <span
+                  className={cn('hidden text-[9px] font-extrabold sm:inline', ui.fightReady ? 'text-[#ffd23f]' : 'text-white/70')}
+                >
+                  {itemById(ui.weapon)?.name}
+                </span>
               </span>
             )}
             {ui.gear && (
               <span className="flex items-center gap-1" title={itemById(ui.gear)?.name}>
                 <ItemIcon id={ui.gear} size={20} />
-                <span className="text-[9px] font-extrabold text-white/70">{itemById(ui.gear)?.name}</span>
+                <span className="hidden text-[9px] font-extrabold text-white/70 sm:inline">{itemById(ui.gear)?.name}</span>
               </span>
             )}
           </div>
         )}
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-extrabold tracking-widest text-white/45">DATA EXPOSURE</span>
+            <span className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('DATA EXPOSURE')}</span>
             <span
               className={cn('font-display text-xs leading-none', ui?.critical && 'anim-pulse-soft')}
               style={{ color: expColor }}
@@ -1746,13 +3053,13 @@ export default function App() {
             />
           </div>
         </div>
-        <div className="hidden items-center gap-0.5 sm:flex" title="Stored 2FA shields">
+        <div className="hidden items-center gap-0.5 sm:flex" title={txt('Stored 2FA shields')}>
           {[0, 1, 2, 3].map((i) => (
             <IconShield key={i} on={i < (ui?.shields ?? 0)} size={20} />
           ))}
         </div>
-        <div className="flex flex-col items-center gap-0.5" title="Password entropy key">
-          <span className="text-[9px] font-extrabold tracking-widest text-white/45">2FA KEY</span>
+        <div className="flex flex-col items-center gap-0.5" title={txt('Password entropy key')}>
+          <span className="text-[9px] font-extrabold tracking-widest text-white/45">{txt('2FA KEY')}</span>
           <div className="flex gap-1">
             <span
               className={cn(
@@ -1761,8 +3068,7 @@ export default function App() {
               )}
               style={ui?.entUp ? { boxShadow: '0 0 8px #ffd23f' } : { border: '1px solid #2a3358' }}
             >
-              A
-            </span>
+              {txt('A')}</span>
             <span
               className={cn(
                 'font-display flex h-5 w-5 items-center justify-center rounded-md text-[11px] leading-none',
@@ -1784,20 +3090,41 @@ export default function App() {
           </div>
         </div>
         <div className="hidden flex-col gap-1 md:flex">
-          {ui && ui.magnetT > 0 && (
-            <span className="font-display rounded-md bg-[#3a2410] px-1.5 text-[10px] leading-5 text-[#ffb27a]" style={{ border: '1px solid #ff8a3d55' }}>
-              MAGNET {Math.ceil(ui.magnetT)}s
+          {ui && (ui.magnetT > 0 || (ui.level ?? 0) >= 5) && (
+            <span
+              className={cn(
+                'font-display rounded-md bg-[#3a2410] px-1.5 text-[10px] leading-5 text-[#ffb27a]',
+                ui.magnetT <= 0 && 'anim-pulse-soft'
+              )}
+              style={{ border: '1px solid #ff8a3d55' }}
+            >
+              {txt('MAGNET')}{' '}
+              {ui.magnetT > 0 ? (
+                <>
+                  {Math.ceil(ui.magnetT)}
+                  {txt('s')}
+                </>
+              ) : (
+                txt('RANK') + ' 5'
+              )}
             </span>
           )}
           {ui && ui.filterT > 0 && (
             <span className="font-display rounded-md bg-[#04202e] px-1.5 text-[10px] leading-5 text-[#8ff2ff]" style={{ border: '1px solid #35e0ff55' }}>
-              FILTER {Math.ceil(ui.filterT)}s
+              {txt('FILTER')} {Math.ceil(ui.filterT)}{txt('s')}</span>
+          )}
+          {ui && ui.inCone && (
+            <span
+              className="font-display rounded-md bg-[#0b1f3a] px-1.5 text-[10px] leading-5 text-[#9bc6ff]"
+              style={{ border: '1px solid #3f78d855' }}
+              title={txt('The eye has you in its beam: the ghosts cannot see you — but it reads your screen')}
+            >
+              {txt('GHOSTS BLIND')}
             </span>
           )}
           {ui && ui.inLight && ui.filterT <= 0 && (
             <span className="anim-pulse-soft font-display rounded-md bg-[#2a0710] px-1.5 text-[10px] leading-5 text-[#ff8f9b]" style={{ border: '1px solid #ff4d5e66' }}>
-              IN THE LIGHT!
-            </span>
+              {txt('IN THE LIGHT!')}</span>
           )}
         </div>
 
@@ -1810,8 +3137,8 @@ export default function App() {
             )}
             style={{ border: '1.5px solid rgba(53,224,255,0.5)' }}
           >
-            {ui && ui.bubbleT > 0 ? `SHIELD ${Math.ceil(ui.bubbleT)}s` : 'PRIVACY SHIELD'}
-            <span className="ml-1 hidden rounded bg-white/10 px-1 text-[9px] text-white/60 sm:inline">E</span>
+            {ui && ui.bubbleT > 0 ? `SHIELD ${Math.ceil(ui.bubbleT)}s` : txt('PRIVACY SHIELD')}
+            <span className="ml-1 hidden rounded bg-white/10 px-1 text-[9px] text-white/60 sm:inline">{txt('E')}</span>
           </button>
           <button
             onClick={actReport}
@@ -1824,7 +3151,7 @@ export default function App() {
           >
             <span className="relative z-10 flex items-center gap-1.5">
               <IconGavel />
-              REPORT &amp; BLOCK
+              {txt('REPORT & BLOCK')}
             </span>
             {(ui?.reportCd ?? 0) > 0 && (
               <span

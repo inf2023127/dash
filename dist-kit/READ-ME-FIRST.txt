@@ -1,0 +1,90 @@
+DATA-DASH — Cyber Safety Arcade
+===============================
+A classroom maze game about protecting personal data. Six missions, English and
+Greek (Ελληνικά), a teacher roster with per-classmate profiles, and an educator-only
+"stop the clock while I explain" control on every question card.
+
+
+WHAT IS IN THIS FOLDER
+----------------------
+  Data-Dash.html            The whole game in ONE file. No install, no internet.
+  Start (Windows).bat       Optional: serves it at http://localhost:8000
+  Start (Mac-Linux).command Optional: same, for Mac/Linux
+  source/                   The full project (React + TypeScript + Vite)
+
+Everything is in Data-Dash.html: the code, the styles, the art. There are no
+other assets to copy and no server to configure.
+
+
+HOW TO PLAY — simplest way
+--------------------------
+  Double-click Data-Dash.html. That is it. It opens in your browser and runs.
+
+  Caveat: browsers give every file opened this way the SAME storage bucket. Your
+  profiles and progress will be shared by any other .html game opened from disk on
+  that machine. Fine for a quick look; use the launchers for real classroom use.
+
+
+HOW TO PLAY — recommended for a class (progress stays separate)
+---------------------------------------------------------------
+  Windows:      double-click  Start (Windows).bat
+  Mac / Linux:  double-click  Start (Mac-Linux).command
+                (or run:  sh "Start (Mac-Linux).command")
+  Then the game opens at  http://localhost:8000/Data-Dash.html
+
+  This needs Python 3, which comes preinstalled on macOS and most Linux systems.
+  On Windows without Python, install it from python.org, or just double-click the
+  .html file. To stop the server, close the black window (Windows) or press
+  Ctrl-C (Mac/Linux).
+
+
+HOW TO PUT IT ON A SCHOOL SERVER / WEBSITE
+------------------------------------------
+  Upload Data-Dash.html. That single file is the entire deployment.
+  If your host insists on "index.html", rename it — nothing else refers to the name.
+
+
+HOW TO BUILD IT FROM SOURCE
+---------------------------
+  Needs Node.js 20.19+ or 22.12+ (that is what Vite 7 supports; 22 LTS is the
+  safe choice). Check with:  node -v
+
+  Open a terminal in the source/ folder:
+
+      npm ci          installs the build tools (once)
+      npm run dev     live development copy at http://localhost:5173
+      npm test        the whole test suite: mazes, mechanics, overlay, i18n
+      npm run build   regenerates dist/index.html — the one-file game
+
+  Greek test pass:   DASH_LANG=el npm test
+  (On Windows PowerShell:  $env:DASH_LANG="el"; npm test )
+
+
+WHAT TO TRY FIRST
+-----------------
+  - "Educator" is a profile type. Make one and the question cards grow a green
+    STOP TIME button: the question stays on screen, nothing ticks down, and RESUME
+    gives back the exact seconds that were left. Classmate profiles never see it.
+  - Missions 4-6 (WI-FI PLAZA, THE PASSWORD VAULT, DATA BROKER TOWER) unlock as
+    you clear the ones above them.
+  - The EN / ΕΛ switch is top right; the game reloads so every label, maze hint
+    and question changes language together.
+  - P or Esc pauses during the maze; ghosts keep moving only while the clock does.
+
+
+GOOD TO KNOW
+------------
+  - Progress saves in the browser on that machine. Clearing site data or using
+    private/incognito mode wipes it. Nothing is sent anywhere — the game has no
+    network code and works fully offline.
+  - Fonts come from Google Fonts if the machine is online; offline the game falls
+    back to system fonts and plays identically.
+  - Sound is generated in the browser (no audio files). There is a mute button.
+  - Works in current Chrome, Edge, Firefox and Safari on desktop, and on tablets.
+    It is designed for a mouse, touch or trackpad, not for phones held upright.
+
+
+CREDITS
+-------
+  Built with React, TypeScript, Vite and Tailwind CSS.
+  Game content is original. Icons are inline SVG — there are no third-party assets.

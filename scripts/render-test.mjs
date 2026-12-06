@@ -5,7 +5,7 @@ import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
 
 const calls = { count: 0 }
-function makeCtx() {
+function makeCtx(alphaLog) {
   const noop = () => {
     calls.count++
   }
@@ -22,7 +22,10 @@ function makeCtx() {
         if (p in t) return t[p]
         return noop
       },
-      set() {
+      set(t, prop, v) {
+        // enough of a canvas spy to prove a layer was painted faintly, not just
+        // recoloured: "invisible" has to be an alpha claim, or it is a vibe
+        if (alphaLog && prop === 'globalAlpha') alphaLog.push(v)
         return true
       },
     }
@@ -75,6 +78,7 @@ for (let lvl = 0; lvl < 3; lvl++) {
   s.critical = true
   s.exposed = true
   s.inLight = true
+  s.inCone = true // the eye's beam: ghosts drawn blind and faded
   s.exposure = 100
   s.flash = 1
   s.shake = 6
@@ -120,5 +124,38 @@ for (let lvl = 0; lvl < 3; lvl++) {
     console.log(`level ${lvl + 1}: render OK (${calls.count} ctx ops)`)
   }
 }
+// ── the eye's cover must actually hide them, on every layer ──
+{
+  const s = E.createGame(0)
+  s.introT = 0
+  for (const g of s.ghosts) {
+    g.emergeT = 0
+    g.stunT = 0
+    g.blockedT = 0
+    g.tauntT = 0
+  }
+  const faint = (on) => {
+    const log = []
+    s.inCone = on
+    R.renderFrame(makeCtx(log), s, 1.35)
+    return log.filter((a) => a <= 0.2).length
+  }
+  const blind = faint(true)
+  const clear = faint(false)
+  // body + eyes are one layer, the costume (rod / binoculars / glass) is the
+  // other: 4 ghosts × both, or the "invisible" ghost still has a rod floating
+  if (blind >= 8 && blind >= clear + 6)
+    console.log(`  ✓ blinded ghosts are painted at ${R.GHOST_BLIND_ALPHA} alpha, costume included (${blind} faint layers vs ${clear} normally)`)
+  else {
+    fails++
+    console.error(`  ✗ the beam does not hide them: ${blind} faint layers with the cover on, ${clear} without`)
+  }
+  if (R.GHOST_BLIND_ALPHA <= 0.15) console.log('  ✓ the cover reads as invisible, not merely transparent')
+  else {
+    fails++
+    console.error(`  ✗ GHOST_BLIND_ALPHA ${R.GHOST_BLIND_ALPHA} is still a visible ghost`)
+  }
+}
+
 console.log(fails ? 'RENDER TEST: FAIL' : 'RENDER TEST: OK')
 process.exit(fails ? 1 : 0)
