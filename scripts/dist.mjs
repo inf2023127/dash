@@ -162,6 +162,9 @@ if (fs.existsSync(py)) {
 // It used to be copied by hand into dl/, and shipped two builds behind the zip it
 // was offering: a link that downloads an older game than the one in the repo. Now
 // the file list is derived from what this run actually produced.
+// Hashes shown on the page and published as SHA256SUMS.txt.
+const checksumTargets = ['Data-Dash.html', 'Data-Dash-kit.zip', 'Data-Dash-source.zip', 'New-DataDash.ps1']
+
 const dlDir = path.join(root, 'dl')
 fs.rmSync(dlDir, { recursive: true, force: true })
 fs.mkdirSync(dlDir, { recursive: true })
@@ -190,8 +193,9 @@ const rows = entries
   .map(([file, name, sub], i) => {
     if (!fs.existsSync(path.join(dlDir, file))) fail(`the download page would link a missing file: ${file}`)
     const primary = i === 0 ? ' primary' : ''
+    const hash = checksumTargets.includes(file) ? sha(path.join(dlDir, file)).slice(0, 12) : ''
     return `      <a class="item${primary}" href="${encodeURI(file)}" download>
-        <span><span class="n">${name}</span><br><span class="s">${sub} · ${kb2(file)}</span></span>
+        <span><span class="n">${name}</span><br><span class="s">${sub} · ${kb2(file)}${hash ? ` · <code>sha256 ${hash}</code>` : ''}</span></span>
         <span class="btn">Download</span>
       </a>`
   })
@@ -231,7 +235,10 @@ ${rows}
     <strong>Windows, no unzip?</strong> <code>New-DataDash.ps1</code> writes every file and verifies each hash:<br>
     <code>powershell -ExecutionPolicy Bypass -File .\\New-DataDash.ps1 -Serve</code>
   </p>
-  <p class="hint"><a class="plain" href="Data-Dash.html" target="_blank">Play the built game here</a> without downloading it.</p>
+  <p class="hint"><a class="plain" href="Data-Dash.html" target="_blank">Play the built game here</a> without downloading it.
+    Every file above is also listed in <a class="plain" href="SHA256SUMS.txt" download>SHA256SUMS.txt</a>, so a saved
+    download can be checked: <code>sha256sum -c SHA256SUMS.txt</code> (macOS/Linux) or
+    <code>Get-FileHash .\Data-Dash.html</code> (Windows, compare to the 12 characters shown).</p>
 </main>
 `,
 )
@@ -246,6 +253,22 @@ for (const [inDl, canonical] of [
     fail(`dl/${inDl} differs from the file built in this run`)
 }
 step(`wrote dl/ (${fs.readdirSync(dlDir).length} files, all byte-identical to this run's output)`) 
+
+// ── 6b. checksums, written and then verified against the files themselves ─────
+// A download page that only offers bytes asks the user to trust the transfer. These
+// are the same hashes the page prints, so anyone can check a saved file with
+// `sha256sum -c SHA256SUMS.txt` (Linux/macOS) or `Get-FileHash` (Windows).
+const sums = checksumTargets.map((f) => `${sha(path.join(root, f))}  ${f}`)
+const sumsPath = path.join(root, 'SHA256SUMS.txt')
+fs.writeFileSync(sumsPath, sums.join('\n') + '\n')
+fs.copyFileSync(sumsPath, path.join(dlDir, 'SHA256SUMS.txt'))
+// Prove the published hashes are the files' — a stale checksum file is worse than none.
+for (const line of fs.readFileSync(sumsPath, 'utf8').trim().split('\n')) {
+  const [want, name] = line.split(/\s+/)
+  if (sha(path.join(root, name)) !== want) fail(`SHA256SUMS.txt is wrong for ${name}`)
+}
+step(`wrote SHA256SUMS.txt (${sums.length} files, re-verified)`)
+
 
 const kb = (p) => (fs.statSync(p).size / 1024).toFixed(0) + ' kB'
 console.log(`\nDIST RESULT: OK\n  Data-Dash-kit.zip     ${kb(kitZip)}  (game + README + launchers + source/)\n  Data-Dash-source.zip  ${kb(srcZip)}  (source only)\n  New-DataDash.ps1      ${kb(outPs1)}  (same kit, self-extracting, Windows)`)

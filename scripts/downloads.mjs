@@ -29,7 +29,7 @@ const TYPES = {
 }
 // Served inline (the page itself, and the game for the "play here" link); everything
 // else is offered as a download.
-const INLINE = new Set(['index.html', 'Data-Dash.html', 'READ-ME-FIRST.txt'])
+const INLINE = new Set(['index.html', 'Data-Dash.html', 'READ-ME-FIRST.txt', 'SHA256SUMS.txt'])
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')

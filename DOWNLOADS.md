@@ -10,6 +10,27 @@ They are generated artefacts: each is ignored by git and rebuilt by `npm run dis
 | `Data-Dash-kit.zip` | ~400 kB | The classroom kit. `Data-Dash.html` (the whole game, one file), a `READ-ME-FIRST.txt`, and `source/` with the full project inside. |
 | `Data-Dash-source.zip` | ~225 kB | Just the source tree — for a developer who already knows what to do with it. |
 
+## Verifying a download
+
+`SHA256SUMS.txt` is published next to the artefacts and printed on the download page
+(first 12 characters of each hash). The build writes it and then re-hashes every file to
+check the checksum file itself is not stale.
+
+```sh
+# macOS / Linux, in the folder you downloaded into
+sha256sum -c SHA256SUMS.txt
+
+# Windows PowerShell
+Get-FileHash .\Data-Dash.html -Algorithm SHA256
+```
+
+A full recipient rehearsal was run against the live download page: fetched all four
+artefacts the way a browser does, `sha256sum -c` passed on all four, the kit extracted
+to the expected five entries, the extracted `Data-Dash.html` was self-contained
+(`#root`, inline script, no `/assets` references, STOP TIME and the Greek catalog
+present), the launchers kept mode 755 and CRLF, and the kit's own `source/` tree
+installed, passed `check.mjs` + `sim2.mjs` + `tsc`, and rebuilt to the same 556.79 kB.
+
 ## The download page
 
 `npm run downloads` serves `dl/` on port 5180 with the headers a browser needs:
